@@ -1,0 +1,258 @@
+"""Tools to build and check the attribute legend of the Google Cartoon Set.
+
+Every avatar comes with a CSV whose rows are `"attribute", value, n_variants`.
+The values are bare integers, so a human-readable legend is needed before
+captions can be generated. The legend itself (legend/attribute_legend.json) is
+written by hand; this script produces the evidence used to write it and checks
+it afterwards.
+
+Usage:
+    python build_legend.py index                 # cache/attributes.csv + cache/n_variants.json
+    python build_legend.py colors                # measured RGB of each color value
+    python build_legend.py sheets --out DIR      # contact sheets, one per attribute
+    python build_legend.py check                 # validate legend coverage + sample captions
+"""
+
+import argparse
+import csv
+import json
+import os
+import random
+from collections import Counter
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+DATA_DIR = "./dataset/cartoonset100k/cartoonset100k"
+# Only the first 10k images (subfolder 0) are indexed: enough to see every
+# attribute value while keeping the scan fast.
+SUBFOLDERS = ["0"]
+CACHE_DIR = "./cache"
+INDEX_PATH = os.path.join(CACHE_DIR, "attributes.csv")
+VARIANTS_PATH = os.path.join(CACHE_DIR, "n_variants.json")
+COLORS_PATH = os.path.join(CACHE_DIR, "color_swatches.json")
+LEGEND_PATH = "./legend/attribute_legend.json"
+
+SEED = 0
+
+# Attributes whose values are palette indices, with the minimum number of
+# pixels a color must cover in one image to be considered (eyes are small).
+COLOR_ATTRIBUTES = {"hair_color": 300, "face_color": 300, "eye_color": 20, "glasses_color": 80}
+
+# Crop boxes (left, top, right, bottom) on the 500x500 image, per attribute,
+# so that small features are visible in the contact sheets.
+EYE_BOX = (120, 180, 380, 330)
+CROP_BOXES = {
+    "eye_angle": EYE_BOX, "eye_lashes": EYE_BOX, "eye_lid": EYE_BOX, "eye_color": EYE_BOX,
+    "eye_slant": EYE_BOX, "eye_eyebrow_distance": EYE_BOX, "eyebrow_weight": EYE_BOX,
+    "eyebrow_shape": EYE_BOX, "eyebrow_thickness": EYE_BOX, "eyebrow_width": EYE_BOX,
+    "glasses": EYE_BOX, "glasses_color": EYE_BOX,
+    "facial_hair": (100, 220, 400, 480), "chin_length": (100, 220, 400, 480),
+}
+
+# Values meaning "no accessory"; used to pick uncluttered examples for the
+# eye/face sheets. Verified on the glasses and facial_hair contact sheets.
+NEUTRAL = {"glasses": 11, "facial_hair": 14}
+
+THUMB = 140
+EXAMPLES_PER_VALUE = 5
+VALUES_PER_SHEET = 14
+
+
+def read_attribute_csv(path):
+    """Parse one avatar CSV into {attribute: (value, n_variants)}."""
+    attrs = {}
+    with open(path, newline="") as f:
+        for row in csv.reader(f, skipinitialspace=True):
+            if row:
+                attrs[row[0]] = (int(row[1]), int(row[2]))
+    return attrs
+
+
+def build_index():
+    """Walk the dataset once and cache one row of attribute values per image."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    rows, n_variants = [], {}
+    for sub in SUBFOLDERS:
+        folder = os.path.join(DATA_DIR, sub)
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith(".csv"):
+                continue
+            attrs = read_attribute_csv(os.path.join(folder, name))
+            for key, (_, n) in attrs.items():
+                n_variants.setdefault(key, n)
+                assert n_variants[key] == n, f"inconsistent n_variants for {key}"
+            rows.append({"image": f"{sub}/{name[:-4]}.png", **{k: v for k, (v, _) in attrs.items()}})
+
+    attributes = sorted(n_variants)
+    with open(INDEX_PATH, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["image"] + attributes)
+        writer.writeheader()
+        writer.writerows(rows)
+    with open(VARIANTS_PATH, "w") as f:
+        json.dump(n_variants, f, indent=2, sort_keys=True)
+
+    print(f"{len(rows)} images indexed -> {INDEX_PATH}")
+    for key in attributes:
+        seen = {r[key] for r in rows}
+        missing = sorted(set(range(n_variants[key])) - seen)
+        print(f"  {key:22s} n_variants={n_variants[key]:3d} missing={missing}")
+
+
+def load_index():
+    with open(INDEX_PATH, newline="") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        for k in r:
+            if k != "image":
+                r[k] = int(r[k])
+    with open(VARIANTS_PATH) as f:
+        n_variants = json.load(f)
+    return rows, n_variants
+
+
+def load_rgba(image):
+    return Image.open(os.path.join(DATA_DIR, image)).convert("RGBA")
+
+
+def frequent_colors(image, min_pixels):
+    """Set of opaque exact RGB colors covering at least `min_pixels` pixels."""
+    arr = np.asarray(load_rgba(image))
+    opaque = arr[arr[..., 3] == 255][:, :3]
+    packed = (opaque[:, 0].astype(np.int32) << 16) | (opaque[:, 1].astype(np.int32) << 8) | opaque[:, 2]
+    values, counts = np.unique(packed, return_counts=True)
+    return {int(v): int(c) for v, c in zip(values, counts) if c >= min_pixels}
+
+
+def measure_colors(sample_size=40, presence=0.7):
+    """Find, for every value of every color attribute, the RGB it paints.
+
+    The artwork is flat-shaded, so each palette index maps to one exact RGB.
+    For a value we look for colors present in most sampled images with that
+    value, then drop colors that are equally common for other values (outline,
+    whites of the eyes, ...). The most frequent survivor is the swatch.
+    """
+    rows, n_variants = load_index()
+    rng = random.Random(SEED)
+    result = {}
+    for attr, min_pixels in COLOR_ATTRIBUTES.items():
+        common = {}
+        for value in range(n_variants[attr]):
+            pool = [r["image"] for r in rows if r[attr] == value]
+            if attr == "glasses_color":
+                pool = [r["image"] for r in rows if r[attr] == value and r["glasses"] != NEUTRAL["glasses"]]
+            sample = rng.sample(pool, min(sample_size, len(pool)))
+            presence_count, pixel_count = Counter(), Counter()
+            for image in sample:
+                for color, n in frequent_colors(image, min_pixels).items():
+                    presence_count[color] += 1
+                    pixel_count[color] += n
+            common[value] = {c: pixel_count[c] for c, k in presence_count.items() if k >= presence * len(sample)}
+
+        result[attr] = {}
+        for value, colors in common.items():
+            others = set().union(*(set(c) for v, c in common.items() if v != value))
+            own = {c: n for c, n in colors.items() if c not in others} or colors
+            best = max(own, key=own.get)
+            rgb = [(best >> 16) & 255, (best >> 8) & 255, best & 255]
+            result[attr][str(value)] = {"rgb": rgb, "hex": "#%02x%02x%02x" % tuple(rgb)}
+            print(f"{attr:14s} {value:2d} {result[attr][str(value)]['hex']} {rgb}")
+
+    with open(COLORS_PATH, "w") as f:
+        json.dump(result, f, indent=2)
+    print(f"-> {COLORS_PATH}")
+
+
+def pick_examples(rows, attr, value, k, rng):
+    """Pick k images with attr == value, preferring ones without accessories."""
+    pool = [r for r in rows if r[attr] == value]
+    if attr == "glasses_color":
+        # The color is only visible when glasses are worn.
+        pool = [r for r in pool if r["glasses"] != NEUTRAL["glasses"]]
+    elif attr in CROP_BOXES and attr not in NEUTRAL:
+        clean = [r for r in pool if all(r[a] == v for a, v in NEUTRAL.items() if a != attr)]
+        if len(clean) >= k:
+            pool = clean
+    return [r["image"] for r in rng.sample(pool, min(k, len(pool)))]
+
+
+def contact_sheet(rows, attr, values, rng):
+    """One row per value: its index followed by example thumbnails."""
+    label_w = 50
+    sheet = Image.new("RGB", (label_w + EXAMPLES_PER_VALUE * THUMB, len(values) * THUMB), "white")
+    draw = ImageDraw.Draw(sheet)
+    box = CROP_BOXES.get(attr)
+    for i, value in enumerate(values):
+        y = i * THUMB
+        draw.text((10, y + THUMB // 2 - 5), str(value), fill="black")
+        draw.line([(0, y), (sheet.width, y)], fill=(200, 200, 200))
+        for j, image in enumerate(pick_examples(rows, attr, value, EXAMPLES_PER_VALUE, rng)):
+            img = load_rgba(image)
+            if box:
+                img = img.crop(box)
+            img.thumbnail((THUMB, THUMB))
+            bg = Image.new("RGBA", img.size, "white")
+            sheet.paste(Image.alpha_composite(bg, img).convert("RGB"), (label_w + j * THUMB, y))
+    return sheet
+
+
+def build_sheets(out_dir):
+    rows, n_variants = load_index()
+    os.makedirs(out_dir, exist_ok=True)
+    for attr in sorted(n_variants):
+        rng = random.Random(SEED)
+        values = list(range(n_variants[attr]))
+        for start in range(0, len(values), VALUES_PER_SHEET):
+            chunk = values[start:start + VALUES_PER_SHEET]
+            name = attr if len(values) <= VALUES_PER_SHEET else f"{attr}_{chunk[0]:03d}-{chunk[-1]:03d}"
+            contact_sheet(rows, attr, chunk, rng).save(os.path.join(out_dir, f"{name}.png"))
+            print(f"-> {name}.png")
+
+
+def check_legend(n_samples=5):
+    """Every attribute value in the dataset must have a non-empty name."""
+    rows, n_variants = load_index()
+    with open(LEGEND_PATH) as f:
+        legend = json.load(f)
+
+    errors = []
+    for attr, n in n_variants.items():
+        entry = legend.get(attr)
+        if entry is None:
+            errors.append(f"missing attribute {attr}")
+            continue
+        if entry.get("n_variants") != n:
+            errors.append(f"{attr}: n_variants {entry.get('n_variants')} != {n}")
+        for value in range(n):
+            name = entry.get("values", {}).get(str(value), {}).get("name", "")
+            if not name.strip():
+                errors.append(f"{attr}={value}: no name")
+    for attr, entry in legend.items():
+        names = Counter(v["name"] for v in entry["values"].values())
+        dup = [n for n, c in names.items() if c > 1]
+        if dup:
+            print(f"note: {attr} has shared names {dup}")
+
+    print("\n".join(errors) if errors else "legend OK: all values named")
+    rng = random.Random(SEED)
+    for r in rng.sample(rows, n_samples):
+        desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
+        print(f"{r['image']}: {desc}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["index", "colors", "sheets", "check"])
+    parser.add_argument("--out", help="output directory for contact sheets")
+    args = parser.parse_args()
+
+    if args.command == "index":
+        build_index()
+    elif args.command == "colors":
+        measure_colors()
+    elif args.command == "sheets":
+        if not args.out:
+            parser.error("sheets requires --out")
+        build_sheets(args.out)
+    else:
+        check_legend()

@@ -1,0 +1,1051 @@
+{
+  "chin_length": {
+    "n_variants": 3,
+    "values": {
+      "0": {
+        "name": "short chin"
+      },
+      "1": {
+        "name": "medium chin"
+      },
+      "2": {
+        "name": "long chin"
+      }
+    }
+  },
+  "eye_angle": {
+    "n_variants": 3,
+    "note": "Very subtle difference in eye opening width.",
+    "confidence": "low",
+    "values": {
+      "0": {
+        "name": "medium eyes"
+      },
+      "1": {
+        "name": "narrow eyes"
+      },
+      "2": {
+        "name": "wide eyes"
+      }
+    }
+  },
+  "eye_color": {
+    "n_variants": 5,
+    "note": "Iris color. RGB not measured for 0 and 4 (automatic measure unreliable).",
+    "values": {
+      "0": {
+        "name": "brown"
+      },
+      "1": {
+        "name": "blue",
+        "rgb": [
+          52,
+          114,
+          160
+        ],
+        "hex": "#3472a0"
+      },
+      "2": {
+        "name": "green",
+        "rgb": [
+          114,
+          147,
+          67
+        ],
+        "hex": "#729343"
+      },
+      "3": {
+        "name": "gray",
+        "rgb": [
+          148,
+          164,
+          160
+        ],
+        "hex": "#94a4a0"
+      },
+      "4": {
+        "name": "black"
+      }
+    }
+  },
+  "eye_eyebrow_distance": {
+    "n_variants": 3,
+    "note": "Distance between eye and eyebrow: 0 = far, 2 = close.",
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "high eyebrows"
+      },
+      "1": {
+        "name": "medium eyebrow height"
+      },
+      "2": {
+        "name": "low eyebrows"
+      }
+    }
+  },
+  "eye_lashes": {
+    "n_variants": 2,
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "long eyelashes"
+      },
+      "1": {
+        "name": "short eyelashes"
+      }
+    }
+  },
+  "eye_lid": {
+    "n_variants": 2,
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "heavy-lidded eyes"
+      },
+      "1": {
+        "name": "wide-open eyes"
+      }
+    }
+  },
+  "eye_slant": {
+    "n_variants": 3,
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "upturned eyes"
+      },
+      "1": {
+        "name": "downturned eyes"
+      },
+      "2": {
+        "name": "level eyes"
+      }
+    }
+  },
+  "eyebrow_shape": {
+    "n_variants": 14,
+    "note": "Names are shapes; prepend to 'eyebrows'.",
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "arched"
+      },
+      "1": {
+        "name": "soft arched"
+      },
+      "2": {
+        "name": "faint straight"
+      },
+      "3": {
+        "name": "high arched"
+      },
+      "4": {
+        "name": "rounded"
+      },
+      "5": {
+        "name": "flat"
+      },
+      "6": {
+        "name": "short curved"
+      },
+      "7": {
+        "name": "thick arched"
+      },
+      "8": {
+        "name": "angled"
+      },
+      "9": {
+        "name": "thin straight"
+      },
+      "10": {
+        "name": "thick straight"
+      },
+      "11": {
+        "name": "short straight"
+      },
+      "12": {
+        "name": "slanted"
+      },
+      "13": {
+        "name": "feathered"
+      }
+    }
+  },
+  "eyebrow_thickness": {
+    "n_variants": 4,
+    "values": {
+      "0": {
+        "name": "thin eyebrows"
+      },
+      "1": {
+        "name": "medium eyebrows"
+      },
+      "2": {
+        "name": "thick eyebrows"
+      },
+      "3": {
+        "name": "very thick eyebrows"
+      }
+    }
+  },
+  "eyebrow_weight": {
+    "n_variants": 2,
+    "note": "No clear visual difference found.",
+    "confidence": "low",
+    "values": {
+      "0": {
+        "name": "light eyebrows"
+      },
+      "1": {
+        "name": "heavy eyebrows"
+      }
+    }
+  },
+  "eyebrow_width": {
+    "n_variants": 3,
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "short eyebrows"
+      },
+      "1": {
+        "name": "medium-length eyebrows"
+      },
+      "2": {
+        "name": "long eyebrows"
+      }
+    }
+  },
+  "face_color": {
+    "n_variants": 11,
+    "note": "Skin tone, ordered roughly from darkest (0) to lightest (10).",
+    "values": {
+      "0": {
+        "name": "deep brown",
+        "rgb": [
+          96,
+          61,
+          48
+        ],
+        "hex": "#603d30"
+      },
+      "1": {
+        "name": "dark brown",
+        "rgb": [
+          136,
+          89,
+          75
+        ],
+        "hex": "#88594b"
+      },
+      "2": {
+        "name": "brown",
+        "rgb": [
+          170,
+          116,
+          84
+        ],
+        "hex": "#aa7454"
+      },
+      "3": {
+        "name": "light brown",
+        "rgb": [
+          199,
+          139,
+          93
+        ],
+        "hex": "#c78b5d"
+      },
+      "4": {
+        "name": "tan",
+        "rgb": [
+          217,
+          161,
+          110
+        ],
+        "hex": "#d9a16e"
+      },
+      "5": {
+        "name": "golden",
+        "rgb": [
+          227,
+          180,
+          126
+        ],
+        "hex": "#e3b47e"
+      },
+      "6": {
+        "name": "rosy",
+        "rgb": [
+          238,
+          175,
+          148
+        ],
+        "hex": "#eeaf94"
+      },
+      "7": {
+        "name": "beige",
+        "rgb": [
+          240,
+          192,
+          146
+        ],
+        "hex": "#f0c092"
+      },
+      "8": {
+        "name": "light",
+        "rgb": [
+          246,
+          216,
+          193
+        ],
+        "hex": "#f6d8c1"
+      },
+      "9": {
+        "name": "peach",
+        "rgb": [
+          251,
+          205,
+          182
+        ],
+        "hex": "#fbcdb6"
+      },
+      "10": {
+        "name": "pale",
+        "rgb": [
+          251,
+          219,
+          209
+        ],
+        "hex": "#fbdbd1"
+      }
+    }
+  },
+  "face_shape": {
+    "n_variants": 7,
+    "note": "Named from mean jaw contours over 200 avatars per value; differences are subtle.",
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "heart"
+      },
+      "1": {
+        "name": "pointed"
+      },
+      "2": {
+        "name": "oblong"
+      },
+      "3": {
+        "name": "oval"
+      },
+      "4": {
+        "name": "square"
+      },
+      "5": {
+        "name": "round"
+      },
+      "6": {
+        "name": "angular"
+      }
+    }
+  },
+  "facial_hair": {
+    "n_variants": 15,
+    "note": "14 = clean-shaven. Colored by hair_color.",
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "stubble"
+      },
+      "1": {
+        "name": "light stubble"
+      },
+      "2": {
+        "name": "long full beard"
+      },
+      "3": {
+        "name": "full beard"
+      },
+      "4": {
+        "name": "chinstrap beard"
+      },
+      "5": {
+        "name": "mustache"
+      },
+      "6": {
+        "name": "mustache and small goatee"
+      },
+      "7": {
+        "name": "mustache and soul patch"
+      },
+      "8": {
+        "name": "short boxed beard"
+      },
+      "9": {
+        "name": "medium full beard"
+      },
+      "10": {
+        "name": "goatee"
+      },
+      "11": {
+        "name": "bushy beard"
+      },
+      "12": {
+        "name": "chin curtain beard"
+      },
+      "13": {
+        "name": "thin goatee"
+      },
+      "14": {
+        "name": "none"
+      }
+    }
+  },
+  "glasses": {
+    "n_variants": 12,
+    "note": "11 = no glasses.",
+    "values": {
+      "0": {
+        "name": "tinted aviator glasses"
+      },
+      "1": {
+        "name": "wayfarer sunglasses"
+      },
+      "2": {
+        "name": "cat-eye glasses"
+      },
+      "3": {
+        "name": "rectangular glasses"
+      },
+      "4": {
+        "name": "narrow rectangular glasses"
+      },
+      "5": {
+        "name": "small oval glasses"
+      },
+      "6": {
+        "name": "square glasses"
+      },
+      "7": {
+        "name": "round glasses"
+      },
+      "8": {
+        "name": "cat-eye sunglasses"
+      },
+      "9": {
+        "name": "round sunglasses"
+      },
+      "10": {
+        "name": "heart-shaped sunglasses"
+      },
+      "11": {
+        "name": "none"
+      }
+    }
+  },
+  "glasses_color": {
+    "n_variants": 7,
+    "note": "Frame color; only visible when glasses != 11. RGB not measured for 3 and 4.",
+    "values": {
+      "0": {
+        "name": "black",
+        "rgb": [
+          0,
+          0,
+          0
+        ],
+        "hex": "#000000"
+      },
+      "1": {
+        "name": "white",
+        "rgb": [
+          255,
+          246,
+          238
+        ],
+        "hex": "#fff6ee"
+      },
+      "2": {
+        "name": "blue",
+        "rgb": [
+          2,
+          131,
+          195
+        ],
+        "hex": "#0283c3"
+      },
+      "3": {
+        "name": "red"
+      },
+      "4": {
+        "name": "gray"
+      },
+      "5": {
+        "name": "yellow",
+        "rgb": [
+          255,
+          232,
+          110
+        ],
+        "hex": "#ffe86e"
+      },
+      "6": {
+        "name": "pink",
+        "rgb": [
+          239,
+          149,
+          144
+        ],
+        "hex": "#ef9590"
+      }
+    }
+  },
+  "hair": {
+    "n_variants": 111,
+    "note": "Hair style; 'group' is a coarse category (bald/short/medium/long/updo). Some names are shared by visually similar styles.",
+    "confidence": "medium",
+    "values": {
+      "0": {
+        "name": "bald",
+        "group": "bald"
+      },
+      "1": {
+        "name": "receding hairline",
+        "group": "bald"
+      },
+      "2": {
+        "name": "bald with side hair",
+        "group": "bald"
+      },
+      "3": {
+        "name": "afro puffs",
+        "group": "updo"
+      },
+      "4": {
+        "name": "low pigtails",
+        "group": "updo"
+      },
+      "5": {
+        "name": "big afro",
+        "group": "medium"
+      },
+      "6": {
+        "name": "long curly ringlets",
+        "group": "long"
+      },
+      "7": {
+        "name": "shoulder-length locs",
+        "group": "medium"
+      },
+      "8": {
+        "name": "short twists",
+        "group": "short"
+      },
+      "9": {
+        "name": "medium curly",
+        "group": "medium"
+      },
+      "10": {
+        "name": "tousled curly",
+        "group": "medium"
+      },
+      "11": {
+        "name": "short curly",
+        "group": "short"
+      },
+      "12": {
+        "name": "curly top fade",
+        "group": "short"
+      },
+      "13": {
+        "name": "locs updo",
+        "group": "updo"
+      },
+      "14": {
+        "name": "curly high top",
+        "group": "short"
+      },
+      "15": {
+        "name": "round afro",
+        "group": "medium"
+      },
+      "16": {
+        "name": "shoulder-length curly",
+        "group": "medium"
+      },
+      "17": {
+        "name": "short curly crop",
+        "group": "short"
+      },
+      "18": {
+        "name": "crew cut",
+        "group": "short"
+      },
+      "19": {
+        "name": "flat top crop",
+        "group": "short"
+      },
+      "20": {
+        "name": "short side-parted crop",
+        "group": "short"
+      },
+      "21": {
+        "name": "buzz cut",
+        "group": "short"
+      },
+      "22": {
+        "name": "short flat top",
+        "group": "short"
+      },
+      "23": {
+        "name": "short messy curly",
+        "group": "short"
+      },
+      "24": {
+        "name": "messy curly",
+        "group": "medium"
+      },
+      "25": {
+        "name": "long curly",
+        "group": "long"
+      },
+      "26": {
+        "name": "shoulder-length wavy",
+        "group": "medium"
+      },
+      "27": {
+        "name": "voluminous curly",
+        "group": "medium"
+      },
+      "28": {
+        "name": "high curly pigtails",
+        "group": "updo"
+      },
+      "29": {
+        "name": "braided pigtails",
+        "group": "updo"
+      },
+      "30": {
+        "name": "messy curly",
+        "group": "medium"
+      },
+      "31": {
+        "name": "short tousled curly",
+        "group": "short"
+      },
+      "32": {
+        "name": "short swept wavy",
+        "group": "short"
+      },
+      "33": {
+        "name": "long wild curly",
+        "group": "long"
+      },
+      "34": {
+        "name": "shoulder-length wavy",
+        "group": "medium"
+      },
+      "35": {
+        "name": "side-swept curly",
+        "group": "medium"
+      },
+      "36": {
+        "name": "shoulder-length curly",
+        "group": "medium"
+      },
+      "37": {
+        "name": "curly bob",
+        "group": "medium"
+      },
+      "38": {
+        "name": "voluminous wavy",
+        "group": "medium"
+      },
+      "39": {
+        "name": "short curly top",
+        "group": "short"
+      },
+      "40": {
+        "name": "long straight",
+        "group": "long"
+      },
+      "41": {
+        "name": "short pigtails",
+        "group": "updo"
+      },
+      "42": {
+        "name": "shoulder-length straight with bangs",
+        "group": "medium"
+      },
+      "43": {
+        "name": "spiky quiff",
+        "group": "short"
+      },
+      "44": {
+        "name": "short slicked",
+        "group": "short"
+      },
+      "45": {
+        "name": "short spiky",
+        "group": "short"
+      },
+      "46": {
+        "name": "pompadour",
+        "group": "short"
+      },
+      "47": {
+        "name": "long straight side-parted",
+        "group": "long"
+      },
+      "48": {
+        "name": "long side-swept",
+        "group": "long"
+      },
+      "49": {
+        "name": "windswept",
+        "group": "medium"
+      },
+      "50": {
+        "name": "tall spiky",
+        "group": "short"
+      },
+      "51": {
+        "name": "bowl cut",
+        "group": "short"
+      },
+      "52": {
+        "name": "spiky fringe",
+        "group": "short"
+      },
+      "53": {
+        "name": "short side-swept",
+        "group": "short"
+      },
+      "54": {
+        "name": "short quiff",
+        "group": "short"
+      },
+      "55": {
+        "name": "top bun",
+        "group": "updo"
+      },
+      "56": {
+        "name": "curly side ponytail",
+        "group": "updo"
+      },
+      "57": {
+        "name": "long straight center-parted",
+        "group": "long"
+      },
+      "58": {
+        "name": "long asymmetric",
+        "group": "long"
+      },
+      "59": {
+        "name": "side ponytail",
+        "group": "updo"
+      },
+      "60": {
+        "name": "long straight with bangs",
+        "group": "long"
+      },
+      "61": {
+        "name": "short crop with fringe",
+        "group": "short"
+      },
+      "62": {
+        "name": "short messy spiky",
+        "group": "short"
+      },
+      "63": {
+        "name": "long straight parted",
+        "group": "long"
+      },
+      "64": {
+        "name": "side-swept bob",
+        "group": "medium"
+      },
+      "65": {
+        "name": "long flowing",
+        "group": "long"
+      },
+      "66": {
+        "name": "short with side bangs",
+        "group": "short"
+      },
+      "67": {
+        "name": "shoulder-length straight",
+        "group": "medium"
+      },
+      "68": {
+        "name": "messy top knot",
+        "group": "updo"
+      },
+      "69": {
+        "name": "long straight",
+        "group": "long"
+      },
+      "70": {
+        "name": "long tucked to one side",
+        "group": "long"
+      },
+      "71": {
+        "name": "straight bob",
+        "group": "medium"
+      },
+      "72": {
+        "name": "short side-swept",
+        "group": "short"
+      },
+      "73": {
+        "name": "short swept",
+        "group": "short"
+      },
+      "74": {
+        "name": "short asymmetric",
+        "group": "short"
+      },
+      "75": {
+        "name": "chin-length bob",
+        "group": "medium"
+      },
+      "76": {
+        "name": "short slicked back",
+        "group": "short"
+      },
+      "77": {
+        "name": "mohawk",
+        "group": "short"
+      },
+      "78": {
+        "name": "long curly",
+        "group": "long"
+      },
+      "79": {
+        "name": "long wavy ends",
+        "group": "long"
+      },
+      "80": {
+        "name": "long straight",
+        "group": "long"
+      },
+      "81": {
+        "name": "chin-length bob",
+        "group": "medium"
+      },
+      "82": {
+        "name": "long straight",
+        "group": "long"
+      },
+      "83": {
+        "name": "short side part",
+        "group": "short"
+      },
+      "84": {
+        "name": "top bun",
+        "group": "updo"
+      },
+      "85": {
+        "name": "long wavy",
+        "group": "long"
+      },
+      "86": {
+        "name": "shoulder-length wavy center-parted",
+        "group": "medium"
+      },
+      "87": {
+        "name": "wavy side ponytail",
+        "group": "updo"
+      },
+      "88": {
+        "name": "medium tousled",
+        "group": "medium"
+      },
+      "89": {
+        "name": "short tousled",
+        "group": "short"
+      },
+      "90": {
+        "name": "fluffy curly",
+        "group": "medium"
+      },
+      "91": {
+        "name": "wide curly",
+        "group": "medium"
+      },
+      "92": {
+        "name": "short neat",
+        "group": "short"
+      },
+      "93": {
+        "name": "long wavy",
+        "group": "long"
+      },
+      "94": {
+        "name": "shoulder-length straight with bangs",
+        "group": "medium"
+      },
+      "95": {
+        "name": "high side ponytail",
+        "group": "updo"
+      },
+      "96": {
+        "name": "high pigtails",
+        "group": "updo"
+      },
+      "97": {
+        "name": "messy curly",
+        "group": "medium"
+      },
+      "98": {
+        "name": "medium tousled",
+        "group": "medium"
+      },
+      "99": {
+        "name": "short tousled",
+        "group": "short"
+      },
+      "100": {
+        "name": "long wavy",
+        "group": "long"
+      },
+      "101": {
+        "name": "shoulder-length wavy",
+        "group": "medium"
+      },
+      "102": {
+        "name": "draped side ponytail",
+        "group": "updo"
+      },
+      "103": {
+        "name": "bushy wavy",
+        "group": "medium"
+      },
+      "104": {
+        "name": "medium messy",
+        "group": "medium"
+      },
+      "105": {
+        "name": "short textured",
+        "group": "short"
+      },
+      "106": {
+        "name": "medium wavy",
+        "group": "medium"
+      },
+      "107": {
+        "name": "short swept",
+        "group": "short"
+      },
+      "108": {
+        "name": "bald with a few strands",
+        "group": "bald"
+      },
+      "109": {
+        "name": "bald with top-knot and bow",
+        "group": "bald"
+      },
+      "110": {
+        "name": "shaved with strands",
+        "group": "bald"
+      }
+    }
+  },
+  "hair_color": {
+    "n_variants": 10,
+    "note": "Also colors eyebrows and facial hair.",
+    "values": {
+      "0": {
+        "name": "light blonde",
+        "rgb": [
+          255,
+          222,
+          138
+        ],
+        "hex": "#ffde8a"
+      },
+      "1": {
+        "name": "blonde",
+        "rgb": [
+          255,
+          187,
+          77
+        ],
+        "hex": "#ffbb4d"
+      },
+      "2": {
+        "name": "orange",
+        "rgb": [
+          237,
+          111,
+          47
+        ],
+        "hex": "#ed6f2f"
+      },
+      "3": {
+        "name": "red",
+        "rgb": [
+          192,
+          74,
+          42
+        ],
+        "hex": "#c04a2a"
+      },
+      "4": {
+        "name": "dark blonde",
+        "rgb": [
+          216,
+          154,
+          50
+        ],
+        "hex": "#d89a32"
+      },
+      "5": {
+        "name": "auburn",
+        "rgb": [
+          161,
+          83,
+          50
+        ],
+        "hex": "#a15332"
+      },
+      "6": {
+        "name": "brown",
+        "rgb": [
+          91,
+          51,
+          28
+        ],
+        "hex": "#5b331c"
+      },
+      "7": {
+        "name": "black",
+        "rgb": [
+          30,
+          21,
+          20
+        ],
+        "hex": "#1e1514"
+      },
+      "8": {
+        "name": "gray",
+        "rgb": [
+          144,
+          164,
+          174
+        ],
+        "hex": "#90a4ae"
+      },
+      "9": {
+        "name": "white",
+        "rgb": [
+          224,
+          224,
+          224
+        ],
+        "hex": "#e0e0e0"
+      }
+    }
+  }
+}
