@@ -75,34 +75,56 @@ primo_percorso_csv = primo_percorso_immagine.replace('.png', '.csv')
 df_campione = pd.read_csv(primo_percorso_csv, header=None)
 chiavi_attributi = df_campione.iloc[:, 0].tolist()
 
-# 7. Verifica dati caricati (Aggiornata)
-def verify_batch(dataloader, chiavi):
-    images, labels = next(iter(dataloader))
-    print(f"Shape batch immagini: {images.shape}")
-    print(f"Shape batch etichette: {labels.shape}\n")
+# 7. Visualizzatore Dinamico Interattivo
+def visualizzatore_dinamico(dataset, chiavi):
+    # Crea una figura con due aree: una per l'immagine, una per il testo
+    fig, (ax_img, ax_txt) = plt.subplots(1, 2, figsize=(10, 5))
+    fig.canvas.manager.set_window_title("Usa Freccia Destra e Freccia Sinistra per scorrere")
     
-    num_immagini_da_mostrare = 4
-    fig, axes = plt.subplots(1, num_immagini_da_mostrare, figsize=(15, 4))
-    fig.suptitle("Anteprima immagini e attributi (vedi console per i valori grezzi)", fontsize=14)
+    # Memorizziamo l'indice in un dizionario per renderlo modificabile dalla funzione interna
+    stato = {'indice': 0}
     
-    for i in range(num_immagini_da_mostrare):
-        # Elaborazione Immagine
-        img_np = images[i].permute(1, 2, 0).cpu().numpy()
-        axes[i].imshow(img_np)
-        axes[i].axis("off")
-        axes[i].set_title(f"Immagine {i}")
+    def aggiorna_schermo(idx):
+        ax_img.clear()
+        ax_txt.clear()
         
-        # Elaborazione Attributi
-        attributi_grezzi = labels[i].tolist()
+        # Estrazione diretta tramite il metodo __getitem__ della classe Dataset
+        image, labels = dataset[idx]
         
-        print(f"--- Immagine {i} ---")
-        # zip() accoppia ogni chiave testuale al rispettivo valore numerico
-        for chiave, valore in zip(chiavi, attributi_grezzi):
-            # Formatta il valore come intero per rimuovere il decimale .0
-            print(f"{chiave}: {int(valore)}") 
-        print("\n")
+        # Rendering dell'immagine
+        img_np = image.permute(1, 2, 0).cpu().numpy()
+        ax_img.imshow(img_np)
+        ax_img.axis("off")
+        ax_img.set_title(f"Campione {idx} di {len(dataset)-1}")
+        
+        # Rendering degli attributi come testo sulla parte destra della finestra
+        ax_txt.axis("off")
+        attributi_grezzi = labels.tolist()
+        
+        # Costruisce una singola stringa multi-riga formattata
+        testo_formattato = "\n".join([f"{chiave}: {int(valore)}" for chiave, valore in zip(chiavi, attributi_grezzi)])
+        
+        # Inserisce il testo nel grafico destro
+        ax_txt.text(0.1, 0.95, testo_formattato, fontsize=12, va='top', ha='left', family='monospace')
+        
+        fig.canvas.draw()
 
+    def gestore_tastiera(event):
+        # Incrementa o decrementa l'indice in base al tasto premuto, mantenendo i limiti del dataset
+        if event.key == 'right':
+            stato['indice'] = min(stato['indice'] + 1, len(dataset) - 1)
+            aggiorna_schermo(stato['indice'])
+        elif event.key == 'left':
+            stato['indice'] = max(stato['indice'] - 1, 0)
+            aggiorna_schermo(stato['indice'])
+
+    # Collega la pressione dei tasti della tastiera alla funzione Python
+    fig.canvas.mpl_connect('key_press_event', gestore_tastiera)
+    
+    # Mostra la prima immagine all'avvio
+    aggiorna_schermo(stato['indice'])
     plt.tight_layout()
     plt.show()
 
-verify_batch(train_loader, chiavi_attributi)
+# Esecuzione passata direttamente al dataset
+visualizzatore_dinamico(train_dataset, chiavi_attributi)
