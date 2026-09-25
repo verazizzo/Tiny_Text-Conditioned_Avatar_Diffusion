@@ -5,14 +5,14 @@ Every avatar comes with a CSV whose rows are `"attribute", value, n_variants`.
 The values are bare integers, so a human-readable legend is needed before
 captions can be generated. The legend itself (legend/attribute_legend.json) is
 written by hand; this script produces the evidence used to write it and checks
-it afterwards. Paths, seed and subfolders come from config.py.
+it afterwards. Paths, seed and subfolders come from src/config.py.
 
-Usage:
-    python build_legend.py index                 # cache/attributes.csv + cache/n_variants.json
-    python build_legend.py colors                # measured RGB of each color value
-    python build_legend.py sheets --out DIR      # contact sheets, one per attribute
-    python build_legend.py check                 # validate legend coverage + sample captions
-    python build_legend.py captions              # cache/captions.csv (caption + attributes)
+Usage (from the project root):
+    py utils/build_legend.py index               # cache/attributes.csv + cache/n_variants.json
+    py utils/build_legend.py colors              # measured RGB of each color value
+    py utils/build_legend.py sheets --out DIR    # contact sheets, one per attribute
+    py utils/build_legend.py check               # validate legend coverage + sample captions
+    py utils/build_legend.py captions            # cache/captions.csv (caption + attributes)
 """
 
 import argparse
@@ -20,12 +20,16 @@ import csv
 import json
 import os
 import random
+import sys
 from collections import Counter
+
+# Let Python find src/ when this file is run directly
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from config import CFG, save_config, set_seed
+from src.config import CFG, save_config, set_seed
 
 # Attributes whose values are palette indices, with the minimum number of
 # pixels a color must cover in one image to be considered (eyes are small).
