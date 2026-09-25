@@ -1,16 +1,18 @@
-"""Tools to build and check the attribute legend of the Google Cartoon Set.
+"""Tools to build and check the attribute legend of the Google Cartoon Set,
+and to cache the master attribute table and the captions.
 
 Every avatar comes with a CSV whose rows are `"attribute", value, n_variants`.
 The values are bare integers, so a human-readable legend is needed before
 captions can be generated. The legend itself (legend/attribute_legend.json) is
 written by hand; this script produces the evidence used to write it and checks
-it afterwards.
+it afterwards. Paths, seed and subfolders come from config.py.
 
 Usage:
     python build_legend.py index                 # cache/attributes.csv + cache/n_variants.json
     python build_legend.py colors                # measured RGB of each color value
     python build_legend.py sheets --out DIR      # contact sheets, one per attribute
     python build_legend.py check                 # validate legend coverage + sample captions
+    python build_legend.py captions              # cache/captions.csv (caption + attributes)
 """
 
 import argparse
@@ -23,17 +25,7 @@ from collections import Counter
 import numpy as np
 from PIL import Image, ImageDraw
 
-DATA_DIR = "./dataset/cartoonset100k/cartoonset100k"
-# Only the first 10k images (subfolder 0) are indexed: enough to see every
-# attribute value while keeping the scan fast.
-SUBFOLDERS = ["0"]
-CACHE_DIR = "./cache"
-INDEX_PATH = os.path.join(CACHE_DIR, "attributes.csv")
-VARIANTS_PATH = os.path.join(CACHE_DIR, "n_variants.json")
-COLORS_PATH = os.path.join(CACHE_DIR, "color_swatches.json")
-LEGEND_PATH = "./legend/attribute_legend.json"
-
-SEED = 0
+from config import CFG, save_config, set_seed
 
 # Attributes whose values are palette indices, with the minimum number of
 # pixels a color must cover in one image to be considered (eyes are small).
@@ -71,10 +63,10 @@ def read_attribute_csv(path):
 
 def build_index():
     """Walk the dataset once and cache one row of attribute values per image."""
-    os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(CFG.cache_dir, exist_ok=True)
     rows, n_variants = [], {}
-    for sub in SUBFOLDERS:
-        folder = os.path.join(DATA_DIR, sub)
+    for sub in sorted(CFG.subfolders):
+        folder = os.path.join(CFG.images_dir, sub)
         for name in sorted(os.listdir(folder)):
             if not name.endswith(".csv"):
                 continue
@@ -85,14 +77,15 @@ def build_index():
             rows.append({"image": f"{sub}/{name[:-4]}.png", **{k: v for k, (v, _) in attrs.items()}})
 
     attributes = sorted(n_variants)
-    with open(INDEX_PATH, "w", newline="") as f:
+    with open(CFG.index_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["image"] + attributes)
         writer.writeheader()
         writer.writerows(rows)
-    with open(VARIANTS_PATH, "w") as f:
+    with open(CFG.variants_path, "w") as f:
         json.dump(n_variants, f, indent=2, sort_keys=True)
+    save_config()
 
-    print(f"{len(rows)} images indexed -> {INDEX_PATH}")
+    print(f"{len(rows)} images indexed -> {CFG.index_path}")
     for key in attributes:
         seen = {r[key] for r in rows}
         missing = sorted(set(range(n_variants[key])) - seen)
@@ -100,19 +93,19 @@ def build_index():
 
 
 def load_index():
-    with open(INDEX_PATH, newline="") as f:
+    with open(CFG.index_path, newline="") as f:
         rows = list(csv.DictReader(f))
     for r in rows:
         for k in r:
             if k != "image":
                 r[k] = int(r[k])
-    with open(VARIANTS_PATH) as f:
+    with open(CFG.variants_path) as f:
         n_variants = json.load(f)
     return rows, n_variants
 
 
 def load_rgba(image):
-    return Image.open(os.path.join(DATA_DIR, image)).convert("RGBA")
+    return Image.open(os.path.join(CFG.images_dir, image)).convert("RGBA")
 
 
 def frequent_colors(image, min_pixels):
@@ -133,7 +126,7 @@ def measure_colors(sample_size=40, presence=0.7):
     whites of the eyes, ...). The most frequent survivor is the swatch.
     """
     rows, n_variants = load_index()
-    rng = random.Random(SEED)
+    rng = random.Random(CFG.seed)
     result = {}
     for attr, min_pixels in COLOR_ATTRIBUTES.items():
         common = {}
@@ -158,9 +151,9 @@ def measure_colors(sample_size=40, presence=0.7):
             result[attr][str(value)] = {"rgb": rgb, "hex": "#%02x%02x%02x" % tuple(rgb)}
             print(f"{attr:14s} {value:2d} {result[attr][str(value)]['hex']} {rgb}")
 
-    with open(COLORS_PATH, "w") as f:
+    with open(CFG.colors_path, "w") as f:
         json.dump(result, f, indent=2)
-    print(f"-> {COLORS_PATH}")
+    print(f"-> {CFG.colors_path}")
 
 
 def pick_examples(rows, attr, value, k, rng):
@@ -200,7 +193,7 @@ def build_sheets(out_dir):
     rows, n_variants = load_index()
     os.makedirs(out_dir, exist_ok=True)
     for attr in sorted(n_variants):
-        rng = random.Random(SEED)
+        rng = random.Random(CFG.seed)
         values = list(range(n_variants[attr]))
         for start in range(0, len(values), VALUES_PER_SHEET):
             chunk = values[start:start + VALUES_PER_SHEET]
@@ -209,7 +202,7 @@ def build_sheets(out_dir):
             print(f"-> {name}.png")
 
 
-def load_legend(path=LEGEND_PATH):
+def load_legend(path=CFG.legend_path):
     with open(path) as f:
         return json.load(f)
 
@@ -218,21 +211,36 @@ def legend_name(legend, attr, value):
     return legend[attr]["values"][str(value)]["name"]
 
 
-def make_caption(attrs, legend):
+# Caption wording of the coarse hair groups (used when CFG.caption_hair == "group")
+HAIR_GROUP_WORDS = {"short": "short", "medium": "medium-length", "long": "long", "updo": "tied-up"}
+
+
+def make_caption(attrs, legend, hair_mode=CFG.caption_hair):
     """Deterministic caption from the visible attributes only.
 
     `attrs` maps attribute name -> integer value (as in the dataset CSV).
-    Fine eye/eyebrow attributes are left out: they are invisible at 32/64 px
-    and their legend names are low-confidence.
+
+    Design choices (to be justified in the report):
+    - Only visible attributes are used: hair style and color, skin, face
+      shape, eye color, glasses (style + color) and facial hair. The fine
+      eye/eyebrow attributes are left out: they are invisible at 32/64 px and
+      their legend names are low-confidence.
+    - hair_mode "style" uses the fine legend name of the 111 styles; some
+      names are intentionally shared by visually identical styles (listed by
+      `check`). "group" uses the coarse length group instead, a smaller and
+      more learnable vocabulary.
     """
-    hair_style = legend_name(legend, "hair", attrs["hair"])
+    hair_value = legend["hair"]["values"][str(attrs["hair"])]
     hair_color = legend_name(legend, "hair_color", attrs["hair_color"])
-    if attrs["hair"] == 0:
-        hair = "a bald head"
-    elif legend["hair"]["values"][str(attrs["hair"])]["group"] == "bald":
-        hair = f"{hair_color} hair, {hair_style}"
+    if hair_value["group"] == "bald":
+        if attrs["hair"] == 0 or hair_mode == "group":
+            hair = "a bald head"
+        else:
+            hair = f"{hair_color} hair, {hair_value['name']}"
+    elif hair_mode == "group":
+        hair = f"{HAIR_GROUP_WORDS[hair_value['group']]} {hair_color} hair"
     else:
-        hair = f"{hair_style} {hair_color} hair"
+        hair = f"{hair_value['name']} {hair_color} hair"
 
     if attrs["glasses"] == NEUTRAL["glasses"]:
         glasses = "no glasses"
@@ -279,19 +287,47 @@ def check_legend(n_samples=5):
             print(f"note: {attr} has shared names {dup}")
 
     print("\n".join(errors) if errors else "legend OK: all values named")
-    rng = random.Random(SEED)
+    rng = random.Random(CFG.seed)
     for r in rng.sample(rows, n_samples):
         desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
         print(f"{r['image']}: {desc}")
         print(f"  caption: {make_caption(r, legend)}")
 
 
+def build_captions():
+    """Cache one caption per image, next to its structured attributes."""
+    rows, n_variants = load_index()
+    legend = load_legend()
+    attributes = sorted(n_variants)
+    with open(CFG.captions_path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["image", "caption"] + attributes)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({"caption": make_caption(r, legend), **r})
+    save_config()
+
+    vocab = {w for r in rows for w in make_caption(r, legend).replace(",", "").split()}
+    print(f"{len(rows)} captions -> {CFG.captions_path} (hair={CFG.caption_hair}, {len(vocab)} distinct words)")
+
+
+def load_captions():
+    """Read cache/captions.csv as a list of dicts with integer attributes."""
+    with open(CFG.captions_path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    for r in rows:
+        for k in r:
+            if k not in ("image", "caption"):
+                r[k] = int(r[k])
+    return rows
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["index", "colors", "sheets", "check"])
+    parser.add_argument("command", choices=["index", "colors", "sheets", "check", "captions"])
     parser.add_argument("--out", help="output directory for contact sheets")
     args = parser.parse_args()
 
+    set_seed()
     if args.command == "index":
         build_index()
     elif args.command == "colors":
@@ -300,5 +336,7 @@ if __name__ == "__main__":
         if not args.out:
             parser.error("sheets requires --out")
         build_sheets(args.out)
+    elif args.command == "captions":
+        build_captions()
     else:
         check_legend()
