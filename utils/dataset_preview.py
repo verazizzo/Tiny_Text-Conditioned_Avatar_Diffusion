@@ -13,7 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import matplotlib.pyplot as plt
 
-from src.dataset import CartoonDatasetWithAttributes, make_transform
+from src.config import CFG
+from src.data_loading import CartoonDatasetWithAttributes
 from utils.build_legend import legend_name
 
 
@@ -31,7 +32,9 @@ def dynamic_viewer(dataset, attributes, legend):
 
         image, labels, caption = dataset[idx]
 
-        ax_img.imshow(image.permute(1, 2, 0).cpu().numpy())
+        # Map back from the normalized range to [0, 1] for display
+        low, high = CFG.normalize_range
+        ax_img.imshow(((image - low) / (high - low)).permute(1, 2, 0).cpu().numpy())
         ax_img.axis("off")
         ax_img.set_title(f"Sample {idx} of {len(dataset) - 1}")
 
@@ -62,5 +65,5 @@ def dynamic_viewer(dataset, attributes, legend):
 
 
 if __name__ == "__main__":
-    dataset = CartoonDatasetWithAttributes(transform=make_transform())
+    dataset = CartoonDatasetWithAttributes()
     dynamic_viewer(dataset, dataset.attributes, dataset.legend)

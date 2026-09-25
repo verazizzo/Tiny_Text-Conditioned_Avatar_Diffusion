@@ -20,6 +20,11 @@ class Config:
     # Image resolution used for training (32 for smoke tests, 64 for the main run)
     resolution: int = 64
 
+    # Image preprocessing (see src/preprocessing.py)
+    background: str = "white"          # color the transparent background is composited on
+    resize_filter: str = "box"         # PIL filter used to downscale 500x500 -> resolution
+    normalize_range: tuple = (-1, 1)   # pixel range fed to the model (standard for DDPM)
+
     # Folder layout
     raw_dir: str = "data/raw"
     images_dir: str = "data/raw/cartoonset100k/cartoonset100k"
@@ -57,6 +62,11 @@ class Config:
     @property
     def captions_path(self):
         return os.path.join(self.cache_dir, "captions.csv")
+
+    @property
+    def image_cache_path(self):
+        # Preprocessed uint8 images, in the same order as captions.csv
+        return os.path.join(self.cache_dir, f"images_{self.resolution}.npy")
 
     @property
     def config_snapshot_path(self):

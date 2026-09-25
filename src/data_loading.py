@@ -1,27 +1,30 @@
-"""PyTorch dataset: images with their cached caption and attributes.
+"""Data loading: Dataset, train/test split, DataLoaders.
 
-Reads the cached master table (cache/captions.csv, built by
-`build_legend.py captions`) instead of parsing one CSV per image.
+Reads the cached captions (cache/captions.csv) and the preprocessed images
+(cache/images_<res>.npy, see src/preprocessing.py): no PNG is decoded here.
 """
 
-import os
-
 import torch
-from PIL import Image
 from torch.utils.data import DataLoader, Dataset, random_split
-from torchvision import transforms
 
 from src.config import CFG
+from src.preprocessing import load_preprocessed_images, normalize
 from utils.build_legend import load_captions, load_legend
 
 
 class CartoonDatasetWithAttributes(Dataset):
-    """Avatar images with their cached caption and attribute vector."""
+    """Avatar images with their cached caption and attribute vector.
 
-    def __init__(self, transform=None):
+    Returns (image, labels, caption): image is a float tensor (3, res, res)
+    in CFG.normalize_range.
+    """
+
+    def __init__(self):
         self.rows = load_captions()
+        self.images = load_preprocessed_images()
+        if len(self.images) != len(self.rows):
+            raise RuntimeError("preprocessed images out of date: run `py train.py`")
         self.attributes = [k for k in self.rows[0] if k not in ("image", "caption")]
-        self.transform = transform
         # Index -> English name mapping, used to label the attributes
         self.legend = load_legend()
 
@@ -30,19 +33,9 @@ class CartoonDatasetWithAttributes(Dataset):
 
     def __getitem__(self, idx):
         row = self.rows[idx]
-        image = Image.open(os.path.join(CFG.images_dir, row["image"])).convert("RGB")
-        if self.transform:
-            image = self.transform(image)
+        image = normalize(self.images[idx])
         labels = torch.tensor([row[a] for a in self.attributes], dtype=torch.float32)
         return image, labels, row["caption"]
-
-
-def make_transform():
-    """Resize to the training resolution and convert to a tensor."""
-    return transforms.Compose([
-        transforms.Resize((CFG.resolution, CFG.resolution)),
-        transforms.ToTensor(),
-    ])
 
 
 def split_dataset(dataset):
@@ -59,7 +52,7 @@ def split_dataset(dataset):
 
 def make_dataloaders(batch_size=16):
     """Return (train_loader, test_loader)."""
-    full_dataset = CartoonDatasetWithAttributes(transform=make_transform())
+    full_dataset = CartoonDatasetWithAttributes()
     train_dataset, test_dataset = split_dataset(full_dataset)
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
