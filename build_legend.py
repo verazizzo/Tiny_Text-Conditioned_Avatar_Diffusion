@@ -209,11 +209,56 @@ def build_sheets(out_dir):
             print(f"-> {name}.png")
 
 
+def load_legend(path=LEGEND_PATH):
+    with open(path) as f:
+        return json.load(f)
+
+
+def legend_name(legend, attr, value):
+    return legend[attr]["values"][str(value)]["name"]
+
+
+def make_caption(attrs, legend):
+    """Deterministic caption from the visible attributes only.
+
+    `attrs` maps attribute name -> integer value (as in the dataset CSV).
+    Fine eye/eyebrow attributes are left out: they are invisible at 32/64 px
+    and their legend names are low-confidence.
+    """
+    hair_style = legend_name(legend, "hair", attrs["hair"])
+    hair_color = legend_name(legend, "hair_color", attrs["hair_color"])
+    if attrs["hair"] == 0:
+        hair = "a bald head"
+    elif legend["hair"]["values"][str(attrs["hair"])]["group"] == "bald":
+        hair = f"{hair_color} hair, {hair_style}"
+    else:
+        hair = f"{hair_style} {hair_color} hair"
+
+    if attrs["glasses"] == NEUTRAL["glasses"]:
+        glasses = "no glasses"
+    else:
+        glasses = f"{legend_name(legend, 'glasses_color', attrs['glasses_color'])} {legend_name(legend, 'glasses', attrs['glasses'])}"
+
+    if attrs["facial_hair"] == NEUTRAL["facial_hair"]:
+        facial_hair = "no facial hair"
+    else:
+        facial_hair = legend_name(legend, "facial_hair", attrs["facial_hair"])
+
+    parts = [
+        hair,
+        f"{legend_name(legend, 'face_color', attrs['face_color'])} skin",
+        f"{legend_name(legend, 'face_shape', attrs['face_shape'])} face",
+        f"{legend_name(legend, 'eye_color', attrs['eye_color'])} eyes",
+        glasses,
+        facial_hair,
+    ]
+    return "a cartoon avatar with " + ", ".join(parts)
+
+
 def check_legend(n_samples=5):
     """Every attribute value in the dataset must have a non-empty name."""
     rows, n_variants = load_index()
-    with open(LEGEND_PATH) as f:
-        legend = json.load(f)
+    legend = load_legend()
 
     errors = []
     for attr, n in n_variants.items():
@@ -238,6 +283,7 @@ def check_legend(n_samples=5):
     for r in rng.sample(rows, n_samples):
         desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
         print(f"{r['image']}: {desc}")
+        print(f"  caption: {make_caption(r, legend)}")
 
 
 if __name__ == "__main__":

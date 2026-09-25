@@ -1,5 +1,6 @@
 import os
 import glob
+import textwrap
 import pandas as pd
 import numpy as np
 import torch
@@ -9,6 +10,8 @@ import torchvision.utils as vutils
 import matplotlib.pyplot as plt
 from PIL import Image
 
+from build_legend import load_legend, legend_name, make_caption
+
 dataset_path = "./dataset"
 
 # Dataset personalizzato con caricamento Attributi
@@ -16,6 +19,8 @@ class CartoonDatasetWithAttributes(Dataset):
     def __init__(self, root_dir, transform=None):
         self.image_paths = glob.glob(os.path.join(root_dir, "**", "*.png"), recursive=True)
         self.transform = transform
+        # Index -> English name mapping used to build the captions
+        self.legend = load_legend()
 
     def __len__(self):
         return len(self.image_paths)
@@ -35,10 +40,14 @@ class CartoonDatasetWithAttributes(Dataset):
             # Estrae la colonna dei valori (indice 1) e converte in tensore Float
             labels = df.iloc[:, 1].values.astype(np.float32)
             labels_tensor = torch.tensor(labels)
+            # Attributes by name (not by row order) to build the caption
+            attrs = dict(zip(df.iloc[:, 0], df.iloc[:, 1].astype(int)))
+            caption = make_caption(attrs, self.legend)
         else:
             labels_tensor = torch.tensor([])
+            caption = ""
 
-        return image, labels_tensor
+        return image, labels_tensor, caption
 
 # 3. Trasformazioni
 transform = transforms.Compose([
@@ -79,7 +88,7 @@ chiavi_attributi = df_campione.iloc[:, 0].tolist()
 def visualizzatore_dinamico(dataset, chiavi):
     # Crea una figura con due aree: una per l'immagine, una per il testo
     fig, (ax_img, ax_txt) = plt.subplots(1, 2, figsize=(10, 5))
-    fig.canvas.manager.set_window_title("Usa Freccia Destra e Freccia Sinistra per scorrere")
+    fig.canvas.manager.set_window_title("Preview Dataset")
     
     # Memorizziamo l'indice in un dizionario per renderlo modificabile dalla funzione interna
     stato = {'indice': 0}
@@ -89,7 +98,7 @@ def visualizzatore_dinamico(dataset, chiavi):
         ax_txt.clear()
         
         # Estrazione diretta tramite il metodo __getitem__ della classe Dataset
-        image, labels = dataset[idx]
+        image, labels, caption = dataset[idx]
         
         # Rendering dell'immagine
         img_np = image.permute(1, 2, 0).cpu().numpy()
@@ -102,10 +111,16 @@ def visualizzatore_dinamico(dataset, chiavi):
         attributi_grezzi = labels.tolist()
         
         # Costruisce una singola stringa multi-riga formattata
-        testo_formattato = "\n".join([f"{chiave}: {int(valore)}" for chiave, valore in zip(chiavi, attributi_grezzi)])
-        
+        # Each line: attribute: index (legend name)
+        legend = full_dataset.legend
+        testo_formattato = "\n".join([f"{chiave}: {int(valore)} ({legend_name(legend, chiave, int(valore))})"
+                                      for chiave, valore in zip(chiavi, attributi_grezzi)])
+
         # Inserisce il testo nel grafico destro
-        ax_txt.text(0.1, 0.95, testo_formattato, fontsize=12, va='top', ha='left', family='monospace')
+        ax_txt.text(0.0, 0.78, testo_formattato, fontsize=9, va='top', ha='left', family='monospace')
+
+        # Caption shown above the attribute list
+        ax_txt.text(0.0, 1.0, textwrap.fill(caption, 55), fontsize=11, va='top', ha='left', fontweight='bold')
         
         fig.canvas.draw()
 
