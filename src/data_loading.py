@@ -1,11 +1,14 @@
-"""Data loading: Dataset, train/test split, DataLoaders.
+"""Data loading: Dataset, compositional split, DataLoaders.
 
 Reads the cached captions (cache/captions.csv) and the preprocessed images
 (cache/images_<res>.npy, see src/preprocessing.py): no PNG is decoded here.
 """
 
+import csv
+import os
+
 import torch
-from torch.utils.data import DataLoader, Dataset, random_split
+from torch.utils.data import DataLoader, Dataset, Subset
 
 from src.config import CFG
 from src.preprocessing import load_preprocessed_images, normalize
@@ -38,22 +41,51 @@ class CartoonDatasetWithAttributes(Dataset):
         return image, labels, row["caption"]
 
 
-def split_dataset(dataset):
-    """Seeded random train/test split.
+def has_heldout_pair(row):
+    """True if the image contains at least one of CFG.heldout_pairs."""
+    return any(all(row[attr] == value for attr, value in pair) for pair in CFG.heldout_pairs)
 
-    Temporary: the compositional split is built in a later step.
+
+def split_dataset(dataset):
+    """Compositional split into train / val / test / ood.
+
+    - ood: every image with at least one held-out pair (never in training);
+    - the other images are shuffled with a fixed seed and divided into
+      train / val / test (CFG.val_frac, CFG.test_frac of them).
+    The split is saved to cache/split.csv (image, split).
     """
-    test_size = int(CFG.test_frac * len(dataset))
-    return random_split(
-        dataset, [len(dataset) - test_size, test_size],
-        generator=torch.Generator().manual_seed(CFG.seed),
-    )
+    rows = dataset.rows
+    ood = [i for i, r in enumerate(rows) if has_heldout_pair(r)]
+    rest = [i for i, r in enumerate(rows) if not has_heldout_pair(r)]
+
+    order = torch.randperm(len(rest), generator=torch.Generator().manual_seed(CFG.seed)).tolist()
+    rest = [rest[i] for i in order]
+    n_val = int(CFG.val_frac * len(rest))
+    n_test = int(CFG.test_frac * len(rest))
+    val, test, train = rest[:n_val], rest[n_val:n_val + n_test], rest[n_val + n_test:]
+
+    # Checks: no held-out pair in training, but each single value of the
+    # pairs is still seen in training (otherwise the test is not compositional)
+    assert not any(has_heldout_pair(rows[i]) for i in train)
+    for pair in CFG.heldout_pairs:
+        for attr, value in pair:
+            if not any(rows[i][attr] == value for i in train):
+                raise ValueError(f"{attr}={value} never appears in training")
+
+    splits = {"train": train, "val": val, "test": test, "ood": ood}
+    os.makedirs(CFG.splits_dir, exist_ok=True)
+    split_of = {i: name for name, indices in splits.items() for i in indices}
+    with open(os.path.join(CFG.splits_dir, "split.csv"), "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["image", "split"])
+        for i, r in enumerate(rows):
+            writer.writerow([r["image"], split_of[i]])
+
+    return {name: Subset(dataset, indices) for name, indices in splits.items()}
 
 
 def make_dataloaders(batch_size=16):
-    """Return (train_loader, test_loader)."""
-    full_dataset = CartoonDatasetWithAttributes()
-    train_dataset, test_dataset = split_dataset(full_dataset)
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
-    return train_loader, test_loader
+    """Return a dict of DataLoaders: train, val, test, ood (only train is shuffled)."""
+    subsets = split_dataset(CartoonDatasetWithAttributes())
+    return {name: DataLoader(subset, batch_size=batch_size, shuffle=(name == "train"), num_workers=0)
+            for name, subset in subsets.items()}

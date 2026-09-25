@@ -20,14 +20,15 @@ def prepare_data():
     preprocess_images()
 
 
-def train(train_loader, test_loader):
-    # The diffusion model is not implemented yet: it will be trained here.
+def train(loaders):
+    # The diffusion model is not implemented yet: it will be trained on
+    # loaders["train"] and validated on loaders["val"].
     print("Training not implemented yet")
 
 
 if __name__ == "__main__":
     set_seed()
     prepare_data()
-    train_loader, test_loader = make_dataloaders()
-    print(f"Training images: {len(train_loader.dataset)}, test images: {len(test_loader.dataset)}")
-    train(train_loader, test_loader)
+    loaders = make_dataloaders()
+    print("Split: " + ", ".join(f"{name} {len(loader.dataset)}" for name, loader in loaders.items()))
+    train(loaders)

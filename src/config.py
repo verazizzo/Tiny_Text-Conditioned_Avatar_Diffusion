@@ -30,7 +30,7 @@ class Config:
     images_dir: str = "data/raw/cartoonset100k/cartoonset100k"
     cache_dir: str = "cache"
     legend_path: str = "legend/attribute_legend.json"
-    splits_dir: str = "splits"
+    splits_dir: str = "cache"
     checkpoints_dir: str = "checkpoints"
 
     # Subfolders of images_dir to use (each holds 10k avatars). Only "0" is
@@ -41,9 +41,13 @@ class Config:
     # "group" = coarse length category (bald/short/medium-length/long/tied-up)
     caption_hair: str = "group"
 
-    # Compositional split: attribute pairs held out of training, e.g.
-    # (("hair_color", 3), ("glasses", 9)). Defined in the split step.
-    heldout_pairs: tuple = ()
+    # Compositional split: attribute pairs that never appear together in
+    # training. Images with any of these pairs form the compositional-OOD test.
+    heldout_pairs: tuple = (
+        (("hair_color", 3), ("eye_color", 2)),   # red hair + green eyes
+        (("hair_color", 7), ("face_shape", 5)),  # black hair + round face
+        (("hair_color", 9), ("eye_color", 1)),   # white hair + blue eyes
+    )
     val_frac: float = 0.1
     test_frac: float = 0.1
 
