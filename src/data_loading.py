@@ -73,9 +73,9 @@ def split_dataset(dataset):
                 raise ValueError(f"{attr}={value} never appears in training")
 
     splits = {"train": train, "val": val, "test": test, "ood": ood}
-    os.makedirs(CFG.splits_dir, exist_ok=True)
+    os.makedirs(CFG.cache_dir, exist_ok=True)
     split_of = {i: name for name, indices in splits.items() for i in indices}
-    with open(os.path.join(CFG.splits_dir, "split.csv"), "w", newline="") as f:
+    with open(os.path.join(CFG.cache_dir, "split.csv"), "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["image", "split"])
         for i, r in enumerate(rows):
