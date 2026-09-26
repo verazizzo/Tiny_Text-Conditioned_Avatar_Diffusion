@@ -68,6 +68,8 @@ def extract(a, t, shape):
     """Take a[t] for each sample of the batch and reshape it to (B, 1, 1, 1)
     so that it broadcasts over the image dimensions (C, H, W)."""
     return a.gather(0, t).view(-1, *([1] * (len(shape) - 1)))
+    # torch.gather() is a PyTorch function used to extract (read) 
+    # specific values from an input tensor using an index tensor
 
 
 class GaussianDiffusion:
