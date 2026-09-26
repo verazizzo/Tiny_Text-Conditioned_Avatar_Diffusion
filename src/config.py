@@ -50,6 +50,17 @@ class Config:
     val_frac: float = 0.1
     test_frac: float = 0.1
 
+    # Diffusion (see src/diffusion.py for the justification of each value)
+    diffusion_steps: int = 1000        # T, as in Ho et al. 2020
+    beta_schedule: str = "cosine"      # "cosine" (Nichol & Dhariwal 2021) or "linear"
+    cosine_s: float = 0.008            # offset of the cosine schedule (from the paper)
+    max_beta: float = 0.999            # clip of beta_t, avoids beta = 1 at t = T
+    linear_beta_start: float = 1e-4    # linear schedule (Ho et al.), only for comparison
+    linear_beta_end: float = 0.02
+
+    # Figures for the report
+    figures_dir: str = "figures"
+
     @property
     def index_path(self):
         return os.path.join(self.cache_dir, "attributes.csv")

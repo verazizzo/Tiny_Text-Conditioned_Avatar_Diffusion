@@ -3,8 +3,11 @@
 Run from the project root:  py train.py
 """
 
+import torch
+
 from src.config import set_seed
 from src.data_loading import make_dataloaders
+from src.diffusion import GaussianDiffusion, save_forward_preview
 from src.download_dataset import download_dataset
 from src.preprocessing import preprocess_images
 from src.tokenizer import build_tokenizer, make_collate
@@ -21,11 +24,24 @@ def prepare_data():
     preprocess_images()
 
 
-def train(loaders, tokenizer):
+def train(loaders, tokenizer, diffusion):
     # The diffusion model is not implemented yet: it will be trained on
     # loaders["train"] and validated on loaders["val"]. Each batch is
     # (images, labels, ids, mask, captions); the text encoder will use
     # len(tokenizer) and tokenizer.max_len.
+    images, labels, ids, mask, captions = next(iter(loaders["train"]))
+
+    # Forward diffusion as it will be used at each training step: a random
+    # timestep per image, Gaussian noise, noisy images x_t. The U-Net will get
+    # (x_t, t, text) and be trained to predict `noise`.
+    t = diffusion.sample_timesteps(images.size(0))
+    noise = torch.randn_like(images)
+    x_t = diffusion.q_sample(images, t, noise)
+    print(f"Forward diffusion: x0 {tuple(images.shape)}, t {tuple(t.shape)}, x_t {tuple(x_t.shape)}")
+
+    # Intermediate steps of one image of the batch, saved for inspection
+    save_forward_preview(images[0], captions[0])
+
     print("Training not implemented yet")
 
 
@@ -41,4 +57,5 @@ if __name__ == "__main__":
     collate = make_collate(tokenizer)
     for loader in loaders.values():
         loader.collate_fn = collate
-    train(loaders, tokenizer)
+    diffusion = GaussianDiffusion()
+    train(loaders, tokenizer, diffusion)
