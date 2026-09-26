@@ -15,7 +15,7 @@ import numpy as np
 @dataclass(frozen=True)
 class Config:
     # Reproducibility
-    seed: int = 0
+    seed: int = 123
 
     # Image resolution used for training (32 for smoke tests, 64 for the main run)
     resolution: int = 64
@@ -28,7 +28,7 @@ class Config:
     # Folder layout
     raw_dir: str = "data/raw"
     images_dir: str = "data/raw/cartoonset100k/cartoonset100k"
-    cache_dir: str = "temp"
+    cache_dir: str = "cache"
     legend_path: str = "legend/attribute_legend.json"
     checkpoints_dir: str = "checkpoints"
 
