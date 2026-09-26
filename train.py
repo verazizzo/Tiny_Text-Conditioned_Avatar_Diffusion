@@ -41,5 +41,4 @@ if __name__ == "__main__":
     collate = make_collate(tokenizer)
     for loader in loaders.values():
         loader.collate_fn = collate
-
     train(loaders, tokenizer)

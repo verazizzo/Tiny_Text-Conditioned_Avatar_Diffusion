@@ -93,7 +93,7 @@ def build_index():
     for key in attributes:
         seen = {r[key] for r in rows}
         missing = sorted(set(range(n_variants[key])) - seen)
-        print(f"  {key:22s} n_variants={n_variants[key]:3d} missing={missing}")
+        #print(f"  {key:22s} n_variants={n_variants[key]:3d} missing={missing}")
 
 
 def load_index():
@@ -287,15 +287,15 @@ def check_legend(n_samples=5):
     for attr, entry in legend.items():
         names = Counter(v["name"] for v in entry["values"].values())
         dup = [n for n, c in names.items() if c > 1]
-        if dup:
-            print(f"note: {attr} has shared names {dup}")
+        #if dup:
+            #print(f"note: {attr} has shared names {dup}")
 
-    print("\n".join(errors) if errors else "legend OK: all values named")
-    rng = random.Random(CFG.seed)
-    for r in rng.sample(rows, n_samples):
-        desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
-        print(f"{r['image']}: {desc}")
-        print(f"  caption: {make_caption(r, legend)}")
+    #print("\n".join(errors) if errors else "legend OK: all values named")
+    #rng = random.Random(CFG.seed)
+    #for r in rng.sample(rows, n_samples):
+        #desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
+        #print(f"{r['image']}: {desc}")
+        #print(f"  caption: {make_caption(r, legend)}")
 
 
 def build_captions():

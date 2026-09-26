@@ -104,7 +104,7 @@ def build_tokenizer(rows, splits):
         captions = [rows[i]["caption"] for i in indices]
         n_unk = sum(len(tokenizer.unknown_words(c)) for c in captions)
         n_long = sum(len(split_words(c)) + 2 > tokenizer.max_len for c in captions)
-        print(f"  {name:5s}: {len(captions)} captions, {n_unk} unknown words, {n_long} truncated")
+        #print(f"  {name:5s}: {len(captions)} captions, {n_unk} unknown words, {n_long} truncated")
     return tokenizer
 
 
