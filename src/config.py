@@ -28,9 +28,8 @@ class Config:
     # Folder layout
     raw_dir: str = "data/raw"
     images_dir: str = "data/raw/cartoonset100k/cartoonset100k"
-    cache_dir: str = "cache"
+    cache_dir: str = "temp"
     legend_path: str = "legend/attribute_legend.json"
-
     checkpoints_dir: str = "checkpoints"
 
     # Subfolders of images_dir to use (each holds 10k avatars). Only "0" is
