@@ -51,6 +51,20 @@ Hyperparameters (src/config.py):
 - s = 0.008: small offset so that beta_t is not ~0 near t = 0 (paper value).
 - max_beta = 0.999: clips beta_t near t = T, where the cosine formula would
   give beta = 1 (paper value).
+
+Provenance: all the formulas come from the papers below and are implemented
+by us; the method names mirror the reference code of [1] and [2] so that the
+correspondence is easy to check (see the "Source:" line of each method).
+
+References:
+[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
+    2020: forward process (eq. 4), posterior (eq. 6-7), L_simple (eq. 14),
+    Algorithm 1 (training) and 2 (sampling), linear schedule.
+    Code: github.com/hojonathanho/diffusion, diffusion_tf/diffusion_utils_2.py.
+[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
+    ICML 2021: cosine schedule (eq. 17), s = 0.008, max_beta = 0.999.
+    Code: github.com/openai/improved-diffusion (MIT),
+    improved_diffusion/gaussian_diffusion.py.
 """
 
 import math
@@ -64,7 +78,10 @@ from src.config import CFG
 
 
 def make_betas(kind=CFG.beta_schedule, T=CFG.diffusion_steps):
-    """Noise schedule: tensor (T,) with beta_1..beta_T (float64 for precision)."""
+    """Noise schedule: tensor (T,) with beta_1..beta_T (float64 for precision).
+
+    Source: linear from sec. 4 of [1]; cosine from eq. 17 of [2]
+    (betas_for_alpha_bar in gaussian_diffusion.py of [2])."""
     if kind == "linear":
         # Ho et al. 2020: variances growing linearly from 1e-4 to 0.02
         return torch.linspace(CFG.linear_beta_start, CFG.linear_beta_end, T, dtype=torch.float64)
@@ -111,6 +128,8 @@ class GaussianDiffusion:
 
         # Reverse process: posterior q(x_{t-1} | x_t, x_0) (see module docstring).
         # alpha_bar_{-1} = 1 by convention (x_{-1} is the clean image).
+        # Source: eq. 6-7 of [1]; same quantities as posterior_variance,
+        # posterior_mean_coef1/2 in GaussianDiffusion.__init__ of [1] and [2].
         alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
         self.posterior_variance = (betas * (1 - alphas_cumprod_prev) / (1 - alphas_cumprod)).float()
         self.posterior_coef_x0 = (betas * alphas_cumprod_prev.sqrt() / (1 - alphas_cumprod)).float()
@@ -141,21 +160,31 @@ class GaussianDiffusion:
 
     def training_loss(self, model, x0, **model_kwargs):
         """Noise-prediction loss: MSE between the true and the predicted eps,
-        at one random timestep per image."""
+        at one random timestep per image.
+
+        Source: L_simple, eq. 14 and Algorithm 1 of [1]; training_losses with
+        loss_type=MSE in [2]."""
         t = self.sample_timesteps(x0.size(0), x0.device)
         noise = torch.randn_like(x0)
         x_t = self.q_sample(x0, t, noise)
         return F.mse_loss(model(x_t, t, **model_kwargs).float(), noise)
 
     def predict_x0(self, x_t, t, eps):
-        """Invert q_sample: estimate of the clean image from x_t and the predicted noise."""
+        """Invert q_sample: estimate of the clean image from x_t and the predicted noise.
+
+        Source: eq. 15 of [1]; predict_start_from_noise in [1],
+        _predict_xstart_from_eps in [2]."""
         signal = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sigma = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
         return (x_t - sigma * eps) / signal
 
     @torch.no_grad()
     def p_sample(self, model, x_t, t, generator=None, **model_kwargs):
-        """One reverse step x_t -> x_{t-1} (all images of the batch at the same t)."""
+        """One reverse step x_t -> x_{t-1} (all images of the batch at the same t).
+
+        Source: step of Algorithm 2 of [1] with sigma_t^2 = beta~_t, written
+        through x0_hat as p_sample / p_mean_variance of [1] and [2]; the clip
+        of x0_hat to [-1, 1] is their clip_denoised=True option."""
         eps = model(x_t, t, **model_kwargs).float()
         x0_hat = self.predict_x0(x_t, t, eps).clamp(-1, 1)
         mean = (extract(self.posterior_coef_x0, t, x_t.shape) * x0_hat
@@ -171,6 +200,8 @@ class GaussianDiffusion:
 
         seed fixes the starting noise and every intermediate noise, so the same
         seed gives the same images. Returns (images in [-1, 1], seconds).
+
+        Source: Algorithm 2 of [1]; p_sample_loop of [1] and [2].
         """
         generator = torch.Generator(device).manual_seed(seed) if seed is not None else None
         was_training = model.training

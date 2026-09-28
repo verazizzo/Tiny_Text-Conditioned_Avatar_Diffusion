@@ -13,6 +13,11 @@ src/training); only the data and the length of the run change:
   filter of src/preprocessing.py), so no second image cache is needed;
 - dropout 0, since the goal is to memorise.
 
+Source: "begin with a 32x32 smoke test and verify that the model can overfit
+a very small subset" is a hint of the assignment brief (sec. 6); the same
+sanity check is the "overfit one batch" step of A. Karpathy, "A Recipe for
+Training Neural Networks" (2019, karpathy.github.io).
+
 Run from the project root:
     py utils/smoke_test.py
     py utils/smoke_test.py --steps 3000 --n-images 32

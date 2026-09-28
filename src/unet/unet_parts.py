@@ -18,6 +18,30 @@ MultiheadAttention); how they are combined is our own code.
 GroupNorm is used instead of BatchNorm: the batch mixes images at very
 different noise levels, so batch statistics are not meaningful, and GroupNorm
 behaves the same in training and sampling.
+
+Provenance: the code is written by us in PyTorch, but the blocks follow the
+DDPM reference implementations [2, 3]. Each function/class says in its
+docstring ("Source:") what is taken from where and what differs. No code or
+weights were copied from any repository; nothing is pretrained.
+
+References:
+[1] Vaswani et al., "Attention Is All You Need", NeurIPS 2017 (sec. 3.5,
+    sinusoidal encoding).
+[2] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
+    2020. Official code (TensorFlow): github.com/hojonathanho/diffusion,
+    file diffusion_tf/models/unet.py (get_timestep_embedding, resnet_block,
+    attn_block, downsample, upsample, nonlinearity = swish/SiLU).
+[3] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
+    ICML 2021. Official code (PyTorch, MIT license):
+    github.com/openai/improved-diffusion, files improved_diffusion/nn.py
+    (timestep_embedding, zero_module) and improved_diffusion/unet.py
+    (ResBlock, AttentionBlock, Downsample, Upsample).
+[4] Dhariwal & Nichol, "Diffusion Models Beat GANs on Image Synthesis",
+    NeurIPS 2021 (sec. 3, adaptive group normalization = scale-shift of the
+    time embedding; use_scale_shift_norm in the code of [3]).
+[5] Perez et al., "FiLM: Visual Reasoning with a General Conditioning
+    Layer", AAAI 2018 (feature-wise scale and shift).
+[6] Wu & He, "Group Normalization", ECCV 2018.
 """
 
 import math
@@ -33,6 +57,11 @@ def timestep_embedding(t, dim, max_period=10000):
     Half of the channels are sin(t * f_k), half cos(t * f_k), with frequencies
     f_k geometrically spaced from 1 to 1/max_period: low frequencies separate
     distant steps, high frequencies separate nearby steps.
+
+    Source: formula of [1] (sec. 3.5), applied to t as in [2]
+    (get_timestep_embedding). Name, signature (max_period=10000) and the
+    [sin, cos] ordering follow timestep_embedding in [3] (nn.py); rewritten
+    here without the odd-dim padding, since dim is always even.
     """
     half = dim // 2
     freqs = torch.exp(-math.log(max_period) * torch.arange(half, device=t.device) / half)
@@ -42,14 +71,22 @@ def timestep_embedding(t, dim, max_period=10000):
 
 def zero_module(module):
     """Set all parameters to zero: the block starts as the identity (through
-    the residual) and training is more stable at the beginning."""
+    the residual) and training is more stable at the beginning.
+
+    Source: same helper as zero_module in [3] (nn.py). [2] obtains the same
+    effect with init_scale=0 on the last layer of each block.
+    """
     for p in module.parameters():
         nn.init.zeros_(p)
     return module
 
 
 class TimeMLP(nn.Module):
-    """Sinusoidal embedding -> 2-layer MLP, shared by all the ResBlocks."""
+    """Sinusoidal embedding -> 2-layer MLP, shared by all the ResBlocks.
+
+    Source: the temb branch of the U-Net in [2] (two dense layers, width
+    4 * base channels) and UNetModel.time_embed in [3]; same structure.
+    """
 
     def __init__(self, base_dim, time_dim):
         super().__init__()
@@ -61,7 +98,16 @@ class TimeMLP(nn.Module):
 
 
 class ResBlock(nn.Module):
-    """GroupNorm-SiLU-Conv -> FiLM(time) -> SiLU-Dropout-Conv, plus residual."""
+    """GroupNorm-SiLU-Conv -> FiLM(time) -> SiLU-Dropout-Conv, plus residual.
+
+    Source: layer order of resnet_block in [2] and ResBlock in [3]
+    (GroupNorm [6], SiLU, dropout before the second conv, 1x1 conv on the
+    skip when the channels change). The time enters with the scale-shift
+    norm of [4] (use_scale_shift_norm=True in [3]), a FiLM layer [5];
+    [2] instead simply adds the projected time embedding.
+    Not included from [3]: up/down-sampling inside the block, gradient
+    checkpointing, the fp32 GroupNorm32 wrapper.
+    """
 
     def __init__(self, in_ch, out_ch, time_dim, dropout, num_groups):
         super().__init__()
@@ -88,6 +134,11 @@ class SelfAttention(nn.Module):
 
     A CrossAttention block (queries = pixels, keys/values = text tokens) will
     be added next to this one for the text conditioning.
+
+    Source: attn_block of [2] / AttentionBlock of [3] (GroupNorm, attention
+    over the pixels, zero-initialised output projection, residual). [2] uses
+    a single head and [3] writes the QKV products by hand; here the attention
+    itself is PyTorch's standard nn.MultiheadAttention (4 heads).
     """
 
     def __init__(self, ch, num_groups, num_heads=4):
@@ -105,7 +156,10 @@ class SelfAttention(nn.Module):
 
 
 class Downsample(nn.Module):
-    """Halve the resolution with a strided 3x3 convolution (learned, unlike max pooling)."""
+    """Halve the resolution with a strided 3x3 convolution (learned, unlike max pooling).
+
+    Source: downsample(with_conv=True) of [2] / Downsample(use_conv=True) of [3].
+    """
 
     def __init__(self, ch):
         super().__init__()
@@ -117,7 +171,10 @@ class Downsample(nn.Module):
 
 class Upsample(nn.Module):
     """Double the resolution: nearest-neighbour + 3x3 conv (a transposed
-    convolution tends to produce checkerboard artifacts)."""
+    convolution tends to produce checkerboard artifacts).
+
+    Source: upsample(with_conv=True) of [2] / Upsample(use_conv=True) of [3].
+    """
 
     def __init__(self, ch):
         super().__init__()

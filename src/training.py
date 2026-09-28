@@ -8,6 +8,22 @@
   memory and speeds up training on the T4. The loss is computed in fp32.
 - Checkpoints (checkpoints/<run>/last.pt) hold model, EMA, optimizer, scaler,
   step and every RNG state, so an interrupted run can be resumed exactly.
+
+Provenance: standard training recipe, written by us. Where each choice comes
+from is noted in the docstrings ("Source:").
+
+References:
+[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
+    2020 (sec. 4 and App. B: Adam, lr 2e-4, grad clip 1.0, EMA of the
+    weights for sampling). Code: github.com/hojonathanho/diffusion.
+[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
+    ICML 2021. Code: github.com/openai/improved-diffusion (MIT),
+    improved_diffusion/nn.py (update_ema), train_util.py.
+[3] Loshchilov & Hutter, "Decoupled Weight Decay Regularization" (AdamW),
+    ICLR 2019.
+[4] TensorFlow tf.train.ExponentialMovingAverage (num_updates warmup).
+[5] PyTorch documentation, "Automatic Mixed Precision examples"
+    (autocast + GradScaler, unscale_ before gradient clipping).
 """
 
 import copy
@@ -31,6 +47,11 @@ class EMA:
     early on the EMA follows the weights closely instead of staying stuck on
     the random initialization for ~1/(1 - decay) = 1000 steps (this matters
     for short runs such as the smoke test).
+
+    Source: EMA of the weights used for sampling as in [1] (decay 0.9999)
+    and update_ema of [2] (same lerp update); the warmup formula is the
+    num_updates option of [4]. Decay 0.999 instead of 0.9999 because our
+    runs are much shorter.
     """
 
     def __init__(self, model, decay=CFG.ema_decay):
@@ -133,6 +154,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     model.to(device).train()
     diffusion.to(device)
     ema = EMA(model)
+    # AdamW [3]; lr 2e-4 and clip 1.0 are the values of [1]
     optimizer = torch.optim.AdamW(model.parameters(), lr=CFG.lr, weight_decay=CFG.weight_decay)
     use_amp = CFG.use_amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
@@ -163,7 +185,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
             loss = diffusion.training_loss(model, images)
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones
+        scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
         torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.grad_clip)
         scaler.step(optimizer)
         scaler.update()

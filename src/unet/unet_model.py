@@ -17,6 +17,27 @@ Every ResBlock receives the time embedding. The text conditioning is not
 implemented yet: `context` is accepted in forward() so that the training loop
 will not change when cross-attention is added. Without it, this network is
 the unconditional baseline.
+
+Provenance: the encoder/decoder with skip connections is the U-Net of [1].
+The diffusion version (levels defined by channel_mult, num_res_blocks
+ResBlocks per level in the encoder and num_res_blocks + 1 in the decoder so
+that every saved feature map is consumed once, attention only at the chosen
+resolutions, middle block ResBlock-Attention-ResBlock, GroupNorm-SiLU-conv
+output) follows the U-Net of [2] and UNetModel of [3]; the code is ours and
+much reduced (no class conditioning, no multi-head options, no gradient
+checkpointing). The segmentation U-Net of github.com/milesial/Pytorch-UNet
+(BatchNorm, MaxPool, no time input) was the starting point of the repo but
+was replaced, not reused. Details of the blocks and their sources are in
+src/unet/unet_parts.py.
+
+References:
+[1] Ronneberger, Fischer, Brox, "U-Net: Convolutional Networks for
+    Biomedical Image Segmentation", MICCAI 2015.
+[2] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
+    2020; github.com/hojonathanho/diffusion, diffusion_tf/models/unet.py.
+[3] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
+    ICML 2021; github.com/openai/improved-diffusion (MIT),
+    improved_diffusion/unet.py.
 """
 
 import torch
