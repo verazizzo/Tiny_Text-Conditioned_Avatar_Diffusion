@@ -1,61 +1,41 @@
 """Training entry point: prepares the data, then trains the model.
 
-Run from the project root:  py train.py
+For now the model is the unconditional baseline (no text conditioning).
+
+Run from the project root:
+    py train.py                 # train from scratch
+    py train.py --resume        # continue from checkpoints/uncond/last.pt
+    py train.py --steps 20000   # override CFG.train_steps
 """
 
-import torch
+import argparse
 
-from src.config import set_seed
-from src.data_loading import make_dataloaders
+from src.config import CFG, set_seed
+from src.data_loading import setup_data
 from src.diffusion import GaussianDiffusion, save_forward_preview
-from src.download_dataset import download_dataset
-from src.preprocessing import preprocess_images
-from src.tokenizer import build_tokenizer, make_collate
-from utils.build_legend import build_captions, build_index, check_legend
+from src.training import train_loop
+from src.unet import UNet
 
 
-def prepare_data():
-    """Download the dataset (if missing), index the attributes, check the legend,
-    cache the captions, preprocess the images."""
-    download_dataset()
-    build_index()
-    check_legend()
-    build_captions()
-    preprocess_images()
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--resume", action="store_true", help="resume from the last checkpoint")
+    parser.add_argument("--steps", type=int, default=CFG.train_steps, help="total optimizer steps")
+    args = parser.parse_args()
 
+    set_seed()
+    loaders, tokenizer = setup_data()
 
-def train(loaders, tokenizer, diffusion):
-    # The diffusion model is not implemented yet: it will be trained on
-    # loaders["train"] and validated on loaders["val"]. Each batch is
-    # (images, labels, ids, mask, captions); the text encoder will use
-    # len(tokenizer) and tokenizer.max_len.
+    # Intermediate forward-diffusion steps of one training image, for the report
     images, labels, ids, mask, captions = next(iter(loaders["train"]))
-
-    # Forward diffusion as it will be used at each training step: a random
-    # timestep per image, Gaussian noise, noisy images x_t. The U-Net will get
-    # (x_t, t, text) and be trained to predict `noise`.
-    t = diffusion.sample_timesteps(images.size(0))
-    noise = torch.randn_like(images)
-    x_t = diffusion.q_sample(images, t, noise)
-    print(f"Forward diffusion: x0 {tuple(images.shape)}, t {tuple(t.shape)}, x_t {tuple(x_t.shape)}")
-
-    # Intermediate steps of one image of the batch, saved for inspection
     save_forward_preview(images[0], captions[0])
 
-    print("Training not implemented yet")
+    # The tokenizer (len(tokenizer), tokenizer.max_len) and the batch ids/mask
+    # will be used by the text encoder; the unconditional model ignores them.
+    model = UNet()
+    diffusion = GaussianDiffusion()
+    train_loop(model, diffusion, loaders["train"], run_name="uncond", steps=args.steps, resume=args.resume)
 
 
 if __name__ == "__main__":
-    set_seed()
-    prepare_data()
-    loaders = make_dataloaders()
-    print("Split: " + ", ".join(f"{name} {len(loader.dataset)}" for name, loader in loaders.items()))
-
-    # Vocabulary from the train split only; the other splits are just checked
-    splits = {name: loader.dataset.indices for name, loader in loaders.items()}
-    tokenizer = build_tokenizer(loaders["train"].dataset.dataset.rows, splits)
-    collate = make_collate(tokenizer)
-    for loader in loaders.values():
-        loader.collate_fn = collate
-    diffusion = GaussianDiffusion()
-    train(loaders, tokenizer, diffusion)
+    main()

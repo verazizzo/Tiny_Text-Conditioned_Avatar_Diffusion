@@ -11,8 +11,10 @@ import torch
 from torch.utils.data import DataLoader, Dataset, Subset
 
 from src.config import CFG
-from src.preprocessing import load_preprocessed_images, normalize
-from utils.build_legend import load_captions, load_legend
+from src.download_dataset import download_dataset
+from src.preprocessing import load_preprocessed_images, normalize, preprocess_images
+from src.tokenizer import build_tokenizer, make_collate
+from utils.build_legend import build_captions, build_index, check_legend, load_captions, load_legend
 
 
 class CartoonDatasetWithAttributes(Dataset):
@@ -84,8 +86,39 @@ def split_dataset(dataset):
     return {name: Subset(dataset, indices) for name, indices in splits.items()}
 
 
-def make_dataloaders(batch_size=16):
+def make_dataloaders(batch_size=CFG.batch_size):
     """Return a dict of DataLoaders: train, val, test, ood (only train is shuffled)."""
     subsets = split_dataset(CartoonDatasetWithAttributes())
     return {name: DataLoader(subset, batch_size=batch_size, shuffle=(name == "train"), num_workers=0)
             for name, subset in subsets.items()}
+
+
+def prepare_data():
+    """Download the dataset (if missing), index the attributes, check the legend,
+    cache the captions, preprocess the images. Every step reuses its cache."""
+    download_dataset()
+    build_index()
+    check_legend()
+    build_captions()
+    preprocess_images()
+
+
+def setup_data(batch_size=CFG.batch_size):
+    """Everything needed before training, shared by train.py and the smoke test.
+
+    Prepares the cached data, builds the compositional split and the loaders,
+    builds the tokenizer on the train split only and attaches the collate
+    function (batches become (images, labels, ids, mask, captions)).
+    Returns (loaders, tokenizer).
+    """
+    prepare_data()
+    loaders = make_dataloaders(batch_size)
+    print("Split: " + ", ".join(f"{name} {len(loader.dataset)}" for name, loader in loaders.items()))
+
+    # Vocabulary from the train split only; the other splits are just checked
+    splits = {name: loader.dataset.indices for name, loader in loaders.items()}
+    tokenizer = build_tokenizer(loaders["train"].dataset.dataset.rows, splits)
+    collate = make_collate(tokenizer)
+    for loader in loaders.values():
+        loader.collate_fn = collate
+    return loaders, tokenizer

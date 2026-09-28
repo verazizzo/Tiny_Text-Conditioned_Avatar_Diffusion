@@ -19,7 +19,22 @@ two coefficients satisfy signal^2 + noise^2 = 1, the variance of x_t stays
 of the reverse (sampling) process.
 
 Training uses exactly this: pick a random t, build x_t with q_sample, ask the
-U-Net to predict eps. The reverse sampling loop will be added later.
+U-Net to predict eps, and minimize ||eps - eps_theta(x_t, t)||^2 (the
+"simple" loss of Ho et al., a reweighted variational bound).
+
+Reverse (sampling) process. Given x_0, the posterior of one forward step is
+Gaussian and known in closed form:
+
+    q(x_{t-1} | x_t, x_0) = N( c0_t * x_0 + ct_t * x_t,  beta~_t * I )
+    c0_t = beta_t * sqrt(alpha_bar_{t-1}) / (1 - alpha_bar_t)
+    ct_t = (1 - alpha_bar_{t-1}) * sqrt(alpha_t) / (1 - alpha_bar_t)
+    beta~_t = beta_t * (1 - alpha_bar_{t-1}) / (1 - alpha_bar_t)
+
+At sampling time x_0 is unknown: it is estimated from the predicted noise,
+x0_hat = (x_t - sqrt(1 - alpha_bar_t) * eps_theta) / sqrt(alpha_bar_t),
+clipped to [-1, 1] (the valid image range), and plugged into the posterior.
+Starting from x_T ~ N(0, I) and applying this step T times gives a sample.
+The variance beta~_t is used (fixed, not learned).
 
 Hyperparameters (src/config.py):
 - T = 1000 steps (Ho et al.): each step adds very little noise, so each
@@ -40,8 +55,10 @@ Hyperparameters (src/config.py):
 
 import math
 import os
+import time
 
 import torch
+import torch.nn.functional as F
 
 from src.config import CFG
 
@@ -92,6 +109,13 @@ class GaussianDiffusion:
         self.sqrt_alphas_cumprod = alphas_cumprod.sqrt().float()                 # signal coefficient
         self.sqrt_one_minus_alphas_cumprod = (1 - alphas_cumprod).sqrt().float()  # noise coefficient
 
+        # Reverse process: posterior q(x_{t-1} | x_t, x_0) (see module docstring).
+        # alpha_bar_{-1} = 1 by convention (x_{-1} is the clean image).
+        alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
+        self.posterior_variance = (betas * (1 - alphas_cumprod_prev) / (1 - alphas_cumprod)).float()
+        self.posterior_coef_x0 = (betas * alphas_cumprod_prev.sqrt() / (1 - alphas_cumprod)).float()
+        self.posterior_coef_xt = ((1 - alphas_cumprod_prev) * alphas.sqrt() / (1 - alphas_cumprod)).float()
+
     def to(self, device):
         """Move the precomputed tensors to `device` (same device as the images)."""
         for name, value in vars(self).items():
@@ -114,6 +138,53 @@ class GaussianDiffusion:
         signal = extract(self.sqrt_alphas_cumprod, t, x0.shape)
         sigma = extract(self.sqrt_one_minus_alphas_cumprod, t, x0.shape)
         return signal * x0 + sigma * noise
+
+    def training_loss(self, model, x0, **model_kwargs):
+        """Noise-prediction loss: MSE between the true and the predicted eps,
+        at one random timestep per image."""
+        t = self.sample_timesteps(x0.size(0), x0.device)
+        noise = torch.randn_like(x0)
+        x_t = self.q_sample(x0, t, noise)
+        return F.mse_loss(model(x_t, t, **model_kwargs).float(), noise)
+
+    def predict_x0(self, x_t, t, eps):
+        """Invert q_sample: estimate of the clean image from x_t and the predicted noise."""
+        signal = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
+        sigma = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
+        return (x_t - sigma * eps) / signal
+
+    @torch.no_grad()
+    def p_sample(self, model, x_t, t, generator=None, **model_kwargs):
+        """One reverse step x_t -> x_{t-1} (all images of the batch at the same t)."""
+        eps = model(x_t, t, **model_kwargs).float()
+        x0_hat = self.predict_x0(x_t, t, eps).clamp(-1, 1)
+        mean = (extract(self.posterior_coef_x0, t, x_t.shape) * x0_hat
+                + extract(self.posterior_coef_xt, t, x_t.shape) * x_t)
+        if t[0] == 0:
+            return mean  # last step: no noise is added
+        noise = torch.randn(x_t.shape, generator=generator, device=x_t.device)
+        return mean + extract(self.posterior_variance, t, x_t.shape).sqrt() * noise
+
+    @torch.no_grad()
+    def sample(self, model, n, resolution, seed=None, device="cpu", **model_kwargs):
+        """Generate n images with the full T-step ancestral sampler.
+
+        seed fixes the starting noise and every intermediate noise, so the same
+        seed gives the same images. Returns (images in [-1, 1], seconds).
+        """
+        generator = torch.Generator(device).manual_seed(seed) if seed is not None else None
+        was_training = model.training
+        model.eval()
+        start = time.perf_counter()
+        x = torch.randn((n, 3, resolution, resolution), generator=generator, device=device)
+        for step in reversed(range(self.T)):
+            t = torch.full((n,), step, dtype=torch.long, device=device)
+            x = self.p_sample(model, x, t, generator, **model_kwargs)
+        if str(device).startswith("cuda"):
+            torch.cuda.synchronize()
+        elapsed = time.perf_counter() - start
+        model.train(was_training)
+        return x.clamp(-1, 1), elapsed
 
 
 PREVIEW_STEPS = (0, 50, 100, 200, 300, 500, 700, 999)

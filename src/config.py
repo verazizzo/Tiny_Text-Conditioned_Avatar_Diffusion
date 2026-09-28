@@ -58,6 +58,35 @@ class Config:
     linear_beta_start: float = 1e-4    # linear schedule (Ho et al.), only for comparison
     linear_beta_end: float = 0.02
 
+    # U-Net denoiser (see src/unet/unet_model.py). With base 64 and mult
+    # (1, 2, 2) the model has 3 resolutions (64 -> 32 -> 16, or 32 -> 16 -> 8)
+    # and 64/128/128 channels, inside the envelope of the brief.
+    base_channels: int = 64
+    channel_mult: tuple = (1, 2, 2)    # channels of each level = base * mult
+    num_res_blocks: int = 2            # residual blocks per level
+    attn_levels: tuple = (2,)          # levels with self-attention (0 = full resolution)
+    dropout: float = 0.1
+    num_groups: int = 32               # GroupNorm groups (BatchNorm is unstable with the noisy inputs)
+
+    # Training (see src/training.py)
+    batch_size: int = 64
+    lr: float = 2e-4                   # AdamW learning rate, standard for small DDPMs
+    weight_decay: float = 0.0
+    grad_clip: float = 1.0             # max gradient norm
+    ema_decay: float = 0.999           # EMA of the weights, used for sampling
+    train_steps: int = 50_000
+    log_every: int = 100
+    sample_every: int = 5_000
+    ckpt_every: int = 1_000
+    n_preview_samples: int = 16        # images in the sample grids saved during training
+    use_amp: bool = True               # fp16 mixed precision, only on CUDA
+
+    # Smoke test (utils/smoke_test.py): overfit a few train images at 32x32
+    smoke_n_images: int = 16
+    smoke_steps: int = 1500
+    smoke_resolution: int = 32
+    smoke_batch_size: int = 16
+
     # Figures for the report
     figures_dir: str = "figures"
 

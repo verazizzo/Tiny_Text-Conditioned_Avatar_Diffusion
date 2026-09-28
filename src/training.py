@@ -1,0 +1,181 @@
+"""Training loop of the DDPM: optimizer, EMA, mixed precision, checkpoints.
+
+- AdamW, constant learning rate CFG.lr, gradient clipping at CFG.grad_clip.
+- EMA of the weights (decay CFG.ema_decay): the averaged model gives
+  smoother samples than the raw weights and is the one used for sampling
+  and evaluation.
+- Mixed precision (fp16 autocast + GradScaler) only on CUDA: roughly halves
+  memory and speeds up training on the T4. The loss is computed in fp32.
+- Checkpoints (checkpoints/<run>/last.pt) hold model, EMA, optimizer, scaler,
+  step and every RNG state, so an interrupted run can be resumed exactly.
+"""
+
+import copy
+import os
+import random
+import time
+from dataclasses import asdict
+
+import numpy as np
+import torch
+
+from src.config import CFG
+from src.diffusion import to_display
+
+
+class EMA:
+    """Exponential moving average of the model weights:
+    ema = decay * ema + (1 - decay) * weights, after every optimizer step."""
+
+    def __init__(self, model, decay=CFG.ema_decay):
+        self.decay = decay
+        self.model = copy.deepcopy(model).eval().requires_grad_(False)
+
+    @torch.no_grad()
+    def update(self, model):
+        for ema_p, p in zip(self.model.parameters(), model.parameters()):
+            ema_p.lerp_(p, 1 - self.decay)
+        for ema_b, b in zip(self.model.buffers(), model.buffers()):
+            ema_b.copy_(b)
+
+
+def rng_states():
+    states = {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state()}
+    if torch.cuda.is_available():
+        states["cuda"] = torch.cuda.get_rng_state_all()
+    return states
+
+
+def set_rng_states(states):
+    random.setstate(states["python"])
+    np.random.set_state(states["numpy"])
+    torch.set_rng_state(states["torch"])
+    if "cuda" in states and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(states["cuda"])
+
+
+def save_checkpoint(path, model, ema, optimizer, scaler, step, extra=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    torch.save({
+        "model": model.state_dict(),
+        "ema": ema.model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "scaler": scaler.state_dict(),
+        "step": step,
+        "rng": rng_states(),
+        "config": asdict(CFG),
+        "extra": extra or {},
+    }, path + ".tmp")
+    os.replace(path + ".tmp", path)  # no half-written checkpoint if interrupted
+
+
+def load_checkpoint(path, model, ema, optimizer, scaler):
+    """Restore everything saved by save_checkpoint; returns the step."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    model.load_state_dict(ckpt["model"])
+    ema.model.load_state_dict(ckpt["ema"])
+    optimizer.load_state_dict(ckpt["optimizer"])
+    scaler.load_state_dict(ckpt["scaler"])
+    set_rng_states(ckpt["rng"])
+    return ckpt["step"]
+
+
+def save_grid(images, path, titles=None, ncols=8):
+    """Save a grid of images (N, 3, H, W) in CFG.normalize_range to a PNG."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n = len(images)
+    nrows = (n + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(1.3 * ncols, 1.3 * nrows), squeeze=False)
+    for i, ax in enumerate(axes.flat):
+        ax.axis("off")
+        if i < n:
+            ax.imshow(to_display(images[i]), interpolation="nearest")
+            if titles:
+                ax.set_title(titles[i], fontsize=6)
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
+def infinite(loader):
+    """Iterate over the DataLoader forever (a new shuffle at every epoch)."""
+    while True:
+        yield from loader
+
+
+def get_device():
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolution=CFG.resolution,
+               resume=False, sample_every=CFG.sample_every, ckpt_every=CFG.ckpt_every,
+               log_every=CFG.log_every, prepare_batch=None):
+    """Train `model` to predict the noise on the images of `loader`.
+
+    prepare_batch: optional function applied to the images of every batch
+    (e.g. downsampling for the smoke test). Returns (ema, history) where
+    history is the list of (step, mean loss) logged.
+    """
+    device = get_device()
+    model.to(device).train()
+    diffusion.to(device)
+    ema = EMA(model)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=CFG.lr, weight_decay=CFG.weight_decay)
+    use_amp = CFG.use_amp and device.type == "cuda"
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
+    ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, "last.pt")
+    step = 0
+    if resume and os.path.exists(ckpt_path):
+        step = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
+        print(f"Resumed {ckpt_path} at step {step}")
+    elif resume:
+        print(f"No checkpoint in {ckpt_path}, starting from scratch")
+
+    print(f"Training '{run_name}' on {device}: {model.count_parameters():,} parameters, "
+          f"{len(loader.dataset)} images at {resolution}x{resolution}, steps {step} -> {steps}, "
+          f"AMP {'on' if use_amp else 'off'}")
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+
+    history, running, start = [], [], time.perf_counter()
+    batches = infinite(loader)
+    while step < steps:
+        images = next(batches)[0].to(device)
+        if prepare_batch is not None:
+            images = prepare_batch(images)
+
+        with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+            loss = diffusion.training_loss(model, images)
+        optimizer.zero_grad(set_to_none=True)
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones
+        torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.grad_clip)
+        scaler.step(optimizer)
+        scaler.update()
+        ema.update(model)
+        step += 1
+        running.append(loss.item())
+
+        if step % log_every == 0 or step == steps:
+            mean = sum(running) / len(running)
+            history.append((step, mean))
+            print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
+            running, start = [], time.perf_counter()
+        if step % ckpt_every == 0 or step == steps:
+            save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step)
+        if step % sample_every == 0 or step == steps:
+            # Fixed seed: the grids of different steps are directly comparable
+            samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
+                                                seed=CFG.seed, device=device)
+            path = os.path.join(CFG.figures_dir, f"{run_name}_samples_{step:06d}.png")
+            save_grid(samples.cpu(), path)
+            print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
+
+    if device.type == "cuda":
+        print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
+    return ema, history
