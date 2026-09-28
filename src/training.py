@@ -25,16 +25,25 @@ from src.diffusion import to_display
 
 class EMA:
     """Exponential moving average of the model weights:
-    ema = decay * ema + (1 - decay) * weights, after every optimizer step."""
+    ema = decay * ema + (1 - decay) * weights, after every optimizer step.
+
+    Warmup: the decay used at update n is min(decay, (1 + n) / (10 + n)), so
+    early on the EMA follows the weights closely instead of staying stuck on
+    the random initialization for ~1/(1 - decay) = 1000 steps (this matters
+    for short runs such as the smoke test).
+    """
 
     def __init__(self, model, decay=CFG.ema_decay):
         self.decay = decay
+        self.num_updates = 0
         self.model = copy.deepcopy(model).eval().requires_grad_(False)
 
     @torch.no_grad()
     def update(self, model):
+        self.num_updates += 1
+        decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates))
         for ema_p, p in zip(self.model.parameters(), model.parameters()):
-            ema_p.lerp_(p, 1 - self.decay)
+            ema_p.lerp_(p, 1 - decay)
         for ema_b, b in zip(self.model.buffers(), model.buffers()):
             ema_b.copy_(b)
 
@@ -132,6 +141,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     step = 0
     if resume and os.path.exists(ckpt_path):
         step = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
+        ema.num_updates = step  # one EMA update per optimizer step
         print(f"Resumed {ckpt_path} at step {step}")
     elif resume:
         print(f"No checkpoint in {ckpt_path}, starting from scratch")
@@ -175,6 +185,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
             path = os.path.join(CFG.figures_dir, f"{run_name}_samples_{step:06d}.png")
             save_grid(samples.cpu(), path)
             print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
+            start += seconds  # keep sampling out of the s/step timing
 
     if device.type == "cuda":
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
