@@ -5,7 +5,8 @@
   smoother samples than the raw weights and is the one used for sampling
   and evaluation.
 - Mixed precision (fp16 autocast + GradScaler) only on CUDA: roughly halves
-  memory and speeds up training on the T4. The loss is computed in fp32.
+    memory and speeds up training on the T4. MPS runs in full precision. The
+    loss is computed in fp32.
 - Checkpoints (checkpoints/<run>/last.pt) hold model, EMA, optimizer, scaler,
   step and every RNG state, so an interrupted run can be resumed exactly.
 
@@ -27,6 +28,7 @@ References:
 """
 
 import copy
+from contextlib import nullcontext
 import os
 import random
 import time
@@ -73,6 +75,9 @@ def rng_states():
     states = {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state()}
     if torch.cuda.is_available():
         states["cuda"] = torch.cuda.get_rng_state_all()
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available() and hasattr(torch.mps, "get_rng_state"):
+        states["mps"] = torch.mps.get_rng_state()
     return states
 
 
@@ -82,6 +87,10 @@ def set_rng_states(states):
     torch.set_rng_state(states["torch"])
     if "cuda" in states and torch.cuda.is_available():
         torch.cuda.set_rng_state_all(states["cuda"])
+    mps = getattr(torch.backends, "mps", None)
+    if ("mps" in states and mps is not None and mps.is_available()
+            and hasattr(torch.mps, "set_rng_state")):
+        torch.mps.set_rng_state(states["mps"])
 
 
 def save_checkpoint(path, model, ema, optimizer, scaler, step, extra=None):
@@ -138,7 +147,12 @@ def infinite(loader):
 
 
 def get_device():
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
 
 
 def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolution=CFG.resolution,
@@ -181,7 +195,8 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         if prepare_batch is not None:
             images = prepare_batch(images)
 
-        with torch.autocast(device.type, dtype=torch.float16, enabled=use_amp):
+        amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
+        with amp_context:
             loss = diffusion.training_loss(model, images)
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
@@ -211,4 +226,8 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
 
     if device.type == "cuda":
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
+    elif device.type == "mps":
+        memory_fn = getattr(torch.mps, "driver_allocated_memory", None)
+        if memory_fn is not None:
+            print(f"MPS driver memory: {memory_fn() / 2**20:.0f} MiB")
     return ema, history

@@ -211,8 +211,11 @@ class GaussianDiffusion:
         for step in reversed(range(self.T)):
             t = torch.full((n,), step, dtype=torch.long, device=device)
             x = self.p_sample(model, x, t, generator, **model_kwargs)
-        if str(device).startswith("cuda"):
+        device_type = torch.device(device).type
+        if device_type == "cuda":
             torch.cuda.synchronize()
+        elif device_type == "mps":
+            torch.mps.synchronize()
         elapsed = time.perf_counter() - start
         model.train(was_training)
         return x.clamp(-1, 1), elapsed

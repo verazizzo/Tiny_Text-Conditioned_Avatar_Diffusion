@@ -79,7 +79,7 @@ class Config:
     sample_every: int = 5_000
     ckpt_every: int = 1_000
     n_preview_samples: int = 16        # images in the sample grids saved during training
-    use_amp: bool = True               # fp16 mixed precision, only on CUDA
+    use_amp: bool = True               # fp16 mixed precision is enabled only on CUDA
 
     # Smoke test (utils/smoke_test.py): overfit a few train images at 32x32
     smoke_n_images: int = 16
@@ -130,6 +130,9 @@ def set_seed(seed=CFG.seed):
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        torch.mps.manual_seed(seed)
 
 
 def save_config(cfg=CFG):
