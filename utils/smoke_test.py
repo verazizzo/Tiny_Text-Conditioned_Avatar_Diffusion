@@ -59,7 +59,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--steps", type=int, default=CFG.smoke_steps)
     parser.add_argument("--n-images", type=int, default=CFG.smoke_n_images)
-    parser.add_argument("--resume", action="store_true", help="resume from checkpoints/smoke_test/<run>/last.pt")
+    parser.add_argument("--resume", action="store_true",
+                        help="resume from checkpoints/smoke_test/<run>/<resolution>px/last.pt")
     parser.add_argument("--cond", action="store_true", help="text-conditioned model instead of the baseline")
     args = parser.parse_args()
 

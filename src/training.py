@@ -7,8 +7,9 @@
 - Mixed precision (fp16 autocast + GradScaler) only on CUDA: roughly halves
     memory and speeds up training on the T4. MPS runs in full precision. The
     loss is computed in fp32.
-- Checkpoints (checkpoints/<run>/last.pt) hold model, EMA, optimizer, scaler,
-  step and every RNG state, so an interrupted run can be resumed exactly.
+- Checkpoints (checkpoints/<run>/<resolution>px/last.pt) hold model, EMA,
+  optimizer, scaler, step and every RNG state, so an interrupted run can be
+  resumed exactly without mixing image resolutions.
 
 Provenance: standard training recipe, written by us. Where each choice comes
 from is noted in the docstrings ("Source:").
@@ -177,7 +178,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     use_amp = CFG.use_amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
-    ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, "last.pt")
+    ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, f"{resolution}px", "last.pt")
     step = 0
     if resume and os.path.exists(ckpt_path):
         step = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
