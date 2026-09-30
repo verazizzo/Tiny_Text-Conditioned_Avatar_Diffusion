@@ -64,7 +64,7 @@ def main():
 
     model = UNet(dropout=0.0)
     diffusion = GaussianDiffusion()
-    ema, history = train_loop(model, diffusion, loader, run_name="smoke", steps=args.steps,
+    ema, history = train_loop(model, diffusion, loader, run_name="smoketest/smoke", steps=args.steps,
                               resolution=CFG.smoke_resolution, resume=args.resume,
                               sample_every=max(args.steps // 3, 1), ckpt_every=max(args.steps // 10, 1),
                               log_every=max(args.steps // 30, 1), prepare_batch=to_smoke_resolution)
