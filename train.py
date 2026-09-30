@@ -39,7 +39,7 @@ def main():
     diffusion = GaussianDiffusion()
     if args.uncond:
         model = UNet()
-        train_loop(model, diffusion, loaders["train"], run_name="uncond", steps=args.steps, resume=args.resume)
+        train_loop(model, diffusion, loaders["train"], run_name="uncond/uncond", steps=args.steps, resume=args.resume)
         return
 
     # Vocabulary size and max length come from the tokenizer built on the train split
@@ -49,7 +49,7 @@ def main():
     # (only used to look at the samples, never to train or build the vocabulary)
     val = loaders["val"].dataset
     preview_captions = [val.dataset.rows[i]["caption"] for i in val.indices[:CFG.n_preview_samples]]
-    train_loop(model, diffusion, loaders["train"], run_name="cond", steps=args.steps, resume=args.resume,
+    train_loop(model, diffusion, loaders["train"], run_name="cond/cond", steps=args.steps, resume=args.resume,
                conditional=True, preview_cond=tokenizer(preview_captions))
 
 
