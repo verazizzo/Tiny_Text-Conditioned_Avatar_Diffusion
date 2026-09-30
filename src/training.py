@@ -229,7 +229,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                                   "guidance_scale": CFG.guidance_scale}
             samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
                                                 seed=CFG.seed, device=device, **preview_kwargs)
-            path = os.path.join(CFG.figures_dir, f"{run_name}_samples_{step:06d}.png")
+            path = os.path.join(CFG.figures_dir, run_name, f"{run_name}_samples_{step:06d}.png")
             save_grid(samples.cpu(), path)
             print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
             start += seconds  # keep sampling out of the s/step timing

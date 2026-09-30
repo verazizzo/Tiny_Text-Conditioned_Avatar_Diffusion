@@ -231,7 +231,7 @@ def to_display(x):
     return ((x - low) / (high - low)).clamp(0, 1).permute(1, 2, 0).cpu().numpy()
 
 
-def save_forward_preview(x0, caption, path=None, steps=PREVIEW_STEPS):
+def save_forward_preview(x0, caption, run_name, path=None, steps=PREVIEW_STEPS):
     """Figure of one image x0 (3, H, W) at the timesteps `steps`.
 
     Row 1: cosine schedule, row 2: linear schedule. The same noise eps is used
@@ -242,7 +242,7 @@ def save_forward_preview(x0, caption, path=None, steps=PREVIEW_STEPS):
     matplotlib.use("Agg")  # file output only, no window
     import matplotlib.pyplot as plt
 
-    path = path or os.path.join(CFG.figures_dir, "forward_diffusion.png")
+    path = path or os.path.join(CFG.figures_dir, run_name, "forward_diffusion.png")
     schedules = {"cosine": GaussianDiffusion("cosine"), "linear": GaussianDiffusion("linear")}
     x0 = x0.cpu().unsqueeze(0).expand(len(steps), -1, -1, -1)  # the same image for every step
     noise = torch.randn_like(x0[:1]).expand_as(x0)              # the same eps for every step
