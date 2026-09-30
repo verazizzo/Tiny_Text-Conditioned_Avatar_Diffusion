@@ -157,12 +157,16 @@ def get_device():
 
 def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolution=CFG.resolution,
                resume=False, sample_every=CFG.sample_every, ckpt_every=CFG.ckpt_every,
-               log_every=CFG.log_every, prepare_batch=None):
+               log_every=CFG.log_every, prepare_batch=None, conditional=False, preview_cond=None):
     """Train `model` to predict the noise on the images of `loader`.
 
     prepare_batch: optional function applied to the images of every batch
-    (e.g. downsampling for the smoke test). Returns (ema, history) where
-    history is the list of (step, mean loss) logged.
+    (e.g. downsampling for the smoke test).
+    conditional: the model is a TextConditionedUNet; the tokenized captions
+    of every batch (ids, mask) are passed to it.
+    preview_cond: (ids, mask) of the n_preview_samples fixed prompts used for
+    the sample grids of a conditional model (sampled with CFG.guidance_scale).
+    Returns (ema, history) where history is the list of (step, mean loss) logged.
     """
     device = get_device()
     model.to(device).train()
@@ -191,13 +195,15 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     history, running, start = [], [], time.perf_counter()
     batches = infinite(loader)
     while step < steps:
-        images = next(batches)[0].to(device)
+        images, _, ids, mask, _ = next(batches)
+        images = images.to(device)
         if prepare_batch is not None:
             images = prepare_batch(images)
+        model_kwargs = {"ids": ids.to(device), "mask": mask.to(device)} if conditional else {}
 
         amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
         with amp_context:
-            loss = diffusion.training_loss(model, images)
+            loss = diffusion.training_loss(model, images, **model_kwargs)
         optimizer.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
@@ -217,8 +223,12 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
             save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step)
         if step % sample_every == 0 or step == steps:
             # Fixed seed: the grids of different steps are directly comparable
+            preview_kwargs = {}
+            if conditional:
+                preview_kwargs = {"ids": preview_cond[0].to(device), "mask": preview_cond[1].to(device),
+                                  "guidance_scale": CFG.guidance_scale}
             samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
-                                                seed=CFG.seed, device=device)
+                                                seed=CFG.seed, device=device, **preview_kwargs)
             path = os.path.join(CFG.figures_dir, f"{run_name}_samples_{step:06d}.png")
             save_grid(samples.cpu(), path)
             print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")

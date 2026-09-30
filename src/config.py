@@ -68,6 +68,19 @@ class Config:
     dropout: float = 0.1
     num_groups: int = 32               # GroupNorm groups (BatchNorm is unstable with the noisy inputs)
 
+    # Text encoder (see src/text_encoder.py): a small Transformer trained from
+    # scratch, inside the envelope of the brief (2-4 layers, hidden 64-128)
+    text_dim: int = 128                # hidden size of the tokens
+    text_layers: int = 3               # Transformer encoder blocks
+    text_heads: int = 4                # attention heads (d_k = 32)
+    text_ff_mult: int = 4              # FFN width = 4 * text_dim (Vaswani et al. 2017)
+    text_dropout: float = 0.1
+
+    # Text conditioning of the U-Net (see src/unet/unet_model.py)
+    cross_attn_levels: tuple = (1, 2)  # levels with cross-attention to the text (+ middle block)
+    p_uncond: float = 0.1              # prob. of training on the null prompt (classifier-free guidance)
+    guidance_scale: float = 3.0        # guidance weight w at sampling time; 1.0 = no guidance
+
     # Training (see src/training.py)
     batch_size: int = 64
     lr: float = 2e-4                   # AdamW learning rate, standard for small DDPMs

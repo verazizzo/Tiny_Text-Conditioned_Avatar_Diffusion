@@ -13,6 +13,7 @@ MultiheadAttention); how they are combined is our own code.
 - SelfAttention: global attention over the H*W pixels, only at the lowest
   resolution (where it is cheap) so that far-apart parts of the avatar
   (e.g. hair and chin) stay consistent.
+- CrossAttention: the pixels attend to the caption tokens (text conditioning).
 - Downsample / Upsample: change the resolution by a factor 2.
 
 GroupNorm is used instead of BatchNorm: the batch mixes images at very
@@ -42,6 +43,10 @@ References:
 [5] Perez et al., "FiLM: Visual Reasoning with a General Conditioning
     Layer", AAAI 2018 (feature-wise scale and shift).
 [6] Wu & He, "Group Normalization", ECCV 2018.
+[7] Rombach et al., "High-Resolution Image Synthesis with Latent Diffusion
+    Models", CVPR 2022 (sec. 3.3, conditioning through cross-attention).
+[8] Nichol et al., "GLIDE: Towards Photorealistic Image Generation and
+    Editing with Text-Guided Diffusion Models", ICML 2022.
 """
 
 import math
@@ -132,8 +137,8 @@ class ResBlock(nn.Module):
 class SelfAttention(nn.Module):
     """Multi-head self-attention over the pixels of a feature map, residual.
 
-    A CrossAttention block (queries = pixels, keys/values = text tokens) will
-    be added next to this one for the text conditioning.
+    CrossAttention (below) is the same block with keys/values taken from the
+    text tokens instead of the pixels.
 
     Source: attn_block of [2] / AttentionBlock of [3] (GroupNorm, attention
     over the pixels, zero-initialised output projection, residual). [2] uses
@@ -152,6 +157,39 @@ class SelfAttention(nn.Module):
         h = self.norm(x).flatten(2).transpose(1, 2)   # (B, H*W, C): one token per pixel
         h, _ = self.attn(h, h, h, need_weights=False)
         h = self.out(h).transpose(1, 2).view(B, C, H, W)
+        return x + h
+
+
+class CrossAttention(nn.Module):
+    """Multi-head attention from the pixels to the text tokens, residual.
+
+    Every pixel (query) looks at the caption tokens (keys/values) and takes
+    the information relevant to its position: e.g. the pixels of the hair
+    attend to "red" and "hair". Padding tokens are masked out. The output
+    projection starts at zero, so at initialization the block is the identity
+    and the conditional U-Net computes the same function as the
+    unconditional one.
+
+    Source: text conditioning through cross-attention in the U-Net, as in
+    Latent Diffusion [7] (sec. 3.3) and GLIDE [8]; the block itself mirrors
+    SelfAttention above (GroupNorm, zero-initialised output, residual), with
+    nn.MultiheadAttention(kdim=vdim=context_dim) so that the text size can
+    differ from the channels.
+    """
+
+    def __init__(self, ch, context_dim, num_groups, num_heads=4):
+        super().__init__()
+        self.norm = nn.GroupNorm(num_groups, ch)
+        self.attn = nn.MultiheadAttention(ch, num_heads, kdim=context_dim, vdim=context_dim, batch_first=True)
+        self.out = zero_module(nn.Linear(ch, ch))
+
+    def forward(self, x, context, context_mask):
+        """x: (B, C, H, W); context: (B, L, context_dim) text tokens;
+        context_mask: (B, L) bool, True on real tokens."""
+        B, C, H, W = x.shape
+        h = self.norm(x).flatten(2).transpose(1, 2)   # (B, H*W, C) queries
+        h, _ = self.attn(h, context, context, key_padding_mask=~context_mask, need_weights=False)
+        h = self.out(h).transpose(1, 2).reshape(B, C, H, W)
         return x + h
 
 
