@@ -8,8 +8,10 @@
     memory and speeds up training on the T4. MPS runs in full precision. The
     loss is computed in fp32.
 - Checkpoints (checkpoints/<run>/<resolution>px/last.pt) hold model, EMA,
-  optimizer, scaler, step and every RNG state, so an interrupted run can be
-  resumed exactly without mixing image resolutions.
+  optimizer, scaler, step, every RNG state and the loss history, so an
+  interrupted run can be resumed exactly without mixing image resolutions.
+- The loss history is also mirrored to history.csv (step, loss) next to
+  last.pt at every log, for the loss curves of the report.
 
 Provenance: standard training recipe, written by us. Where each choice comes
 from is noted in the docstrings ("Source:").
@@ -29,6 +31,7 @@ References:
 """
 
 import copy
+import csv
 from contextlib import nullcontext
 import os
 import random
@@ -110,14 +113,28 @@ def save_checkpoint(path, model, ema, optimizer, scaler, step, extra=None):
 
 
 def load_checkpoint(path, model, ema, optimizer, scaler):
-    """Restore everything saved by save_checkpoint; returns the step."""
+    """Restore everything saved by save_checkpoint; returns (step, extra)."""
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
     model.load_state_dict(ckpt["model"])
     ema.model.load_state_dict(ckpt["ema"])
     optimizer.load_state_dict(ckpt["optimizer"])
     scaler.load_state_dict(ckpt["scaler"])
     set_rng_states(ckpt["rng"])
-    return ckpt["step"]
+    return ckpt["step"], ckpt.get("extra", {})
+
+
+def save_history(path, history):
+    """Rewrite the whole loss history (list of (step, loss)) as a CSV.
+
+    Rewritten rather than appended: after a resume from an older checkpoint
+    the history is truncated at that step, and appending would duplicate rows.
+    """
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["step", "loss"])
+        writer.writerows(history)
+    os.replace(path + ".tmp", path)
 
 
 def save_grid(images, path, titles=None, ncols=8):
@@ -167,7 +184,9 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     of every batch (ids, mask) are passed to it.
     preview_cond: (ids, mask) of the n_preview_samples fixed prompts used for
     the sample grids of a conditional model (sampled with CFG.guidance_scale).
-    Returns (ema, history) where history is the list of (step, mean loss) logged.
+    Returns (ema, history) where history is the list of (step, mean loss)
+    logged; it is saved in the checkpoint (restored on resume) and in
+    checkpoints/<run>/<resolution>px/history.csv.
     """
     device = get_device()
     model.to(device).train()
@@ -179,9 +198,11 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, f"{resolution}px", "last.pt")
-    step = 0
+    history_path = os.path.join(os.path.dirname(ckpt_path), "history.csv")
+    step, history = 0, []
     if resume and os.path.exists(ckpt_path):
-        step = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
+        step, extra = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
+        history = list(extra.get("history", []))  # empty for checkpoints saved before history was stored
         ema.num_updates = step  # one EMA update per optimizer step
         print(f"Resumed {ckpt_path} at step {step}")
     elif resume:
@@ -193,7 +214,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    history, running, start = [], [], time.perf_counter()
+    running, start = [], time.perf_counter()
     batches = infinite(loader)
     while step < steps:
         images, _, ids, mask, _ = next(batches)
@@ -218,10 +239,11 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         if step % log_every == 0 or step == steps:
             mean = sum(running) / len(running)
             history.append((step, mean))
+            save_history(history_path, history)
             print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
             running, start = [], time.perf_counter()
         if step % ckpt_every == 0 or step == steps:
-            save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step)
+            save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra={"history": history})
         if step % sample_every == 0 or step == steps:
             # Fixed seed: the grids of different steps are directly comparable
             preview_kwargs = {}
