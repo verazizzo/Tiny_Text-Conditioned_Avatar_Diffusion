@@ -6,6 +6,8 @@ Design (to be justified in the report):
   granularity. BPE/WordPiece would only split words that are never rare here.
 - Commas are kept as tokens: they separate the attributes and help the
   encoder bind a color word ("red") to the right noun (hair vs glasses).
+  The train captions have their attribute phrases in random order
+  (CFG.shuffle_caption_parts), so position alone does not tell which is which.
 - The vocabulary is built from the TRAIN captions only and sorted
   alphabetically, so the ids do not depend on any data statistics.
 - <unk> never occurs on dataset captions (checked), but covers free-text

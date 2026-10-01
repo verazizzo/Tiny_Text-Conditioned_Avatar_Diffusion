@@ -39,6 +39,9 @@ class Config:
     # Hair in captions: "style" = fine legend name (111 styles),
     # "group" = coarse length category (bald/short/medium-length/long/tied-up)
     caption_hair: str = "style"
+    # Training augmentation: shuffle the order of the attribute phrases of the
+    # train captions at every access (val/test/OOD keep the canonical order)
+    shuffle_caption_parts: bool = True
 
     # Compositional split: attribute pairs that never appear together in
     # training. Images with any of these pairs form the compositional-OOD test.

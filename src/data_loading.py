@@ -6,6 +6,7 @@ Reads the cached captions (cache/captions.csv) and the preprocessed images
 
 import csv
 import os
+import random
 
 import torch
 from torch.utils.data import DataLoader, Dataset, Subset
@@ -14,7 +15,7 @@ from src.config import CFG
 from src.download_dataset import download_dataset
 from src.preprocessing import load_preprocessed_images, normalize, preprocess_images
 from src.tokenizer import build_tokenizer, make_collate
-from utils.build_legend import build_captions, build_index, check_legend, load_captions, load_legend
+from utils.build_legend import build_captions, build_index, check_legend, load_captions, load_legend, make_caption
 
 
 class CartoonDatasetWithAttributes(Dataset):
@@ -32,6 +33,10 @@ class CartoonDatasetWithAttributes(Dataset):
         self.attributes = [k for k in self.rows[0] if k not in ("image", "caption")]
         # Index -> English name mapping, used to label the attributes
         self.legend = load_legend()
+        # Indices whose caption is returned with the attribute phrases in random
+        # order (set to the train split by split_dataset); seeded RNG, num_workers=0
+        self.shuffle_indices = set()
+        self.rng = random.Random(CFG.seed)
 
     def __len__(self):
         return len(self.rows)
@@ -40,7 +45,8 @@ class CartoonDatasetWithAttributes(Dataset):
         row = self.rows[idx]
         image = normalize(self.images[idx])
         labels = torch.tensor([row[a] for a in self.attributes], dtype=torch.float32)
-        return image, labels, row["caption"]
+        caption = make_caption(row, self.legend, rng=self.rng) if idx in self.shuffle_indices else row["caption"]
+        return image, labels, caption
 
 
 def has_heldout_pair(row):
@@ -73,6 +79,10 @@ def split_dataset(dataset):
         for attr, value in pair:
             if not any(rows[i][attr] == value for i in train):
                 raise ValueError(f"{attr}={value} never appears in training")
+
+    # Caption-order augmentation on the training images only
+    if CFG.shuffle_caption_parts:
+        dataset.shuffle_indices = set(train)
 
     splits = {"train": train, "val": val, "test": test, "ood": ood}
     os.makedirs(CFG.cache_dir, exist_ok=True)

@@ -219,8 +219,8 @@ def legend_name(legend, attr, value):
 HAIR_GROUP_WORDS = {"short": "short", "medium": "medium-length", "long": "long", "updo": "tied-up"}
 
 
-def make_caption(attrs, legend, hair_mode=CFG.caption_hair):
-    """Deterministic caption from the visible attributes only.
+def caption_parts(attrs, legend, hair_mode=CFG.caption_hair):
+    """The attribute phrases of a caption, in the canonical order.
 
     `attrs` maps attribute name -> integer value (as in the dataset CSV).
 
@@ -264,6 +264,22 @@ def make_caption(attrs, legend, hair_mode=CFG.caption_hair):
         glasses,
         facial_hair,
     ]
+    return parts
+
+
+def make_caption(attrs, legend, hair_mode=CFG.caption_hair, rng=None):
+    """Caption from the attribute phrases of `caption_parts`.
+
+    Without `rng` the phrases keep the canonical order (deterministic caption,
+    the one cached in captions.csv). With a `random.Random` they are shuffled:
+    used as training augmentation, so the text encoder cannot rely on the
+    position of a word (e.g. the first color is always the hair color) and has
+    to bind each color word to its noun. Whole phrases are shuffled, so a
+    phrase containing a comma (bald styles) stays in one piece.
+    """
+    parts = caption_parts(attrs, legend, hair_mode)
+    if rng is not None:
+        rng.shuffle(parts)
     return "a cartoon avatar with " + ", ".join(parts)
 
 
