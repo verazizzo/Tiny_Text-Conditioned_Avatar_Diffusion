@@ -38,7 +38,7 @@ class Config:
 
     # Hair in captions: "style" = fine legend name (111 styles),
     # "group" = coarse length category (bald/short/medium-length/long/tied-up)
-    caption_hair: str = "group"
+    caption_hair: str = "style"
 
     # Compositional split: attribute pairs that never appear together in
     # training. Images with any of these pairs form the compositional-OOD test.

@@ -7,3 +7,4 @@ checkpoints/*
 venv/
 /figures
 .DS_Store
+.gradio
