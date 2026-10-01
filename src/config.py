@@ -18,7 +18,7 @@ class Config:
     seed: int = 123
 
     # Image resolution used for training (32 for smoke tests, 64 for the main run)
-    resolution: int = 32
+    resolution: int = 64
 
     # Image preprocessing (see src/preprocessing.py)
     background: str = "white"          # color the transparent background is composited on
