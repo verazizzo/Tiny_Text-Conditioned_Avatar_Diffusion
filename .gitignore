@@ -8,3 +8,4 @@ venv/
 /figures
 .DS_Store
 .gradio
+/results

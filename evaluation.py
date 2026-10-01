@@ -1,20 +1,396 @@
+"""Evaluation of the trained models: image quality, diversity across seeds, cost.
+
+Compares the conditional model (checkpoints/cond/<res>px/last.pt) with the
+unconditional baseline (checkpoints/uncond/<res>px/last.pt) on the two test
+sets of the compositional split saved in cache/split.csv:
+- ordinary test ("test"): attribute combinations also seen in training;
+- compositional OOD ("ood"): images with at least one held-out attribute pair
+  (CFG.heldout_pairs), never seen together in training.
+The conditional model generates image i from the caption of real image i, so
+each generated set should match the real set of the same split. The baseline
+cannot follow captions: the same unconditional samples are compared with both.
+
+Metrics (mandatory ones of the brief, sec. 7):
+
+1. Image quality: FID and KID with torchmetrics (backend torch-fidelity).
+   Features: pool3 layer (2048-d) of Inception-v3 pretrained on ImageNet.
+   This pretrained network is used ONLY to measure, never in the generator.
+   Images are passed as uint8 (N, 3, H, W) in [0, 255]; torchmetrics resizes
+   them to 299x299 internally (bilinear), as in the reference implementation.
+   - FID (Heusel et al. 2017): Frechet distance between Gaussians fitted to the
+     real and generated features.
+   - KID (Binkowski et al. 2018): unbiased MMD^2 with the polynomial kernel
+     (x.y / d + 1)^3, averaged over random subsets (mean +- std). Generated
+     image i and real image i share the caption, i.e. they are not independent
+     as the estimator assumes: KID uses the generated images at EVEN positions
+     and the real ones at ODD positions.
+   - Reference: the same metrics between random REAL train images (same number)
+     and the real test / OOD images, i.e. the value of a "perfect" generator
+     with this sample size.
+   Caveat: avatars are 32/64px upscaled to 299px, far from ImageNet; values are
+   meaningful only for comparing our models with each other (same real sets,
+   same sample sizes), not with FID values reported for other datasets.
+
+2. Diversity across seeds. For a few test and OOD prompts (the OOD ones cover
+   every held-out pair), each prompt is sampled with --seeds seeds. Reported:
+   mean pairwise LPIPS (Zhang et al. 2018, AlexNet backbone, via torchmetrics)
+   and mean pairwise RMS pixel distance (images in [-1, 1]). The same values on
+   groups of random real test images give the diversity of unrelated avatars
+   (upper reference). Low values = mode collapse, values close to the
+   reference = the prompt barely constrains the image. Images smaller than
+   64px are upscaled (nearest) to 64px for LPIPS, otherwise AlexNet reduces
+   them to 1x1 maps.
+
+3. Cost: parameter count (total, text encoder, U-Net), checkpoint size,
+   sampling time of the full T-step sampler (1 image and a batch, after a
+   warm-up pass) and peak GPU memory allocated during sampling (CUDA only).
+
+Reproducibility: fixed seeds (sampling seed CFG.seed + batch index, random
+subsets). Generated images are cached as uint8 in cache/eval/ (name = run,
+checkpoint step, split, number of images, guidance), so the metrics can be
+recomputed without sampling again (--regenerate to resample).
+
+Outputs: results/eval_<res>px.json and .md, grids in figures/eval/.
+
+Run from the project root:
+    py evaluation.py
+    py evaluation.py --n-samples 500 --seeds 4
+    py evaluation.py --n-samples 64 --seeds 2 --n-prompts 1 --batch 32   # quick check
+"""
+
+import argparse
+import csv
+import gc
+import json
+import os
+
+import numpy as np
 import torch
+import torch.nn.functional as F
 from torchmetrics.image.fid import FrechetInceptionDistance
 from torchmetrics.image.kid import KernelInceptionDistance
+from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
-# Inizializzazione (feature=2048 corrisponde al layer avgpool standard)
-fid = FrechetInceptionDistance(feature=2048).to(device)
-kid = KernelInceptionDistance(subset_size=500).to(device)
+from generate import CKPT_PATH, DEFAULT_PROMPT, load_model
+from src.config import CFG, set_seed
+from src.diffusion import GaussianDiffusion
+from src.training import get_device, save_grid
+from src.unet import UNet
+from utils.build_legend import load_captions
 
-# Aggiornamento incrementale sui batch: le immagini devono essere uint8 in [0, 255]
-# Per le immagini reali:
-fid.update(real_images_uint8, real=True)
-kid.update(real_images_uint8, real=True)
+EVAL_CACHE_DIR = os.path.join(CFG.cache_dir, "eval")
+RESULTS_DIR = "results"
+FIGURES_DIR = os.path.join(CFG.figures_dir, "eval")
+KID_SUBSETS = 50
+KID_SUBSET_SIZE = 100
+METRIC_BATCH = 200
 
-# Per le immagini generate dal modello:
-fid.update(fake_images_uint8, real=False)
-kid.update(fake_images_uint8, real=False)
 
-# Calcolo finale
-fid_score = fid.compute().item()
-kid_mean, kid_std = kid.compute()
+# ---------------------------------------------------------------- data
+
+def load_split(rows):
+    """{split: [row indices]} from the saved cache/split.csv (the split the models were trained on)."""
+    with open(os.path.join(CFG.cache_dir, "split.csv"), newline="") as f:
+        split_of = {r["image"]: r["split"] for r in csv.DictReader(f)}
+    splits = {}
+    for i, row in enumerate(rows):
+        splits.setdefault(split_of[row["image"]], []).append(i)
+    return splits
+
+
+def load_real_images(resolution, indices):
+    """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution."""
+    path = os.path.join(CFG.cache_dir, f"images_{resolution}.npy")
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} missing: preprocess the images at {resolution}px first")
+    images = np.load(path, mmap_mode="r")[np.asarray(indices)]  # (N, H, W, 3), order of `indices`
+    return torch.from_numpy(np.ascontiguousarray(images)).permute(0, 3, 1, 2).contiguous()
+
+
+def to_uint8(x):
+    """float (N, 3, H, W) in CFG.normalize_range -> uint8 (N, 3, H, W)."""
+    low, high = CFG.normalize_range
+    return (((x - low) / (high - low)).clamp(0, 1) * 255).round().byte().cpu()
+
+
+def to_float(x):
+    """uint8 (N, 3, H, W) -> float in CFG.normalize_range (as the model sees images)."""
+    low, high = CFG.normalize_range
+    return x.float() / 255 * (high - low) + low
+
+
+def has_pair(row, pair):
+    return all(row[attr] == value for attr, value in pair)
+
+
+# ---------------------------------------------------------------- sampling
+
+def cond_kwargs(tokenizer, captions, device, guidance):
+    ids, mask = tokenizer(list(captions))
+    return {"ids": ids.to(device), "mask": mask.to(device), "guidance_scale": guidance}
+
+
+def sample_images(model, diffusion, resolution, device, n, batch, tokenizer=None, captions=None, guidance=1.0):
+    """n images as uint8, in batches with seed CFG.seed + batch index; image i from captions[i] if given."""
+    out = []
+    for b, start in enumerate(range(0, n, batch)):
+        k = min(batch, n - start)
+        kwargs = cond_kwargs(tokenizer, captions[start:start + k], device, guidance) if captions else {}
+        x, seconds = diffusion.sample(model, k, resolution, seed=CFG.seed + b, device=device, **kwargs)
+        out.append(to_uint8(x))
+        print(f"  {start + k}/{n} images ({seconds:.1f}s)")
+    return torch.cat(out)
+
+
+def cached(name, make, regenerate=False):
+    """Load cache/eval/<name>.npy, or build it with make() and save it."""
+    path = os.path.join(EVAL_CACHE_DIR, name + ".npy")
+    if os.path.exists(path) and not regenerate:
+        print(f"Cached samples {path}")
+        return torch.from_numpy(np.load(path))
+    images = make()
+    os.makedirs(EVAL_CACHE_DIR, exist_ok=True)
+    np.save(path, images.numpy())
+    return images
+
+
+def load_uncond(path, device):
+    """Unconditional baseline: UNet without text, EMA weights, schedule from its saved config."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    model = UNet()
+    model.load_state_dict(ckpt["ema"])
+    cfg = ckpt["config"]
+    diffusion = GaussianDiffusion(kind=cfg["beta_schedule"], T=cfg["diffusion_steps"]).to(device)
+    return model.to(device).eval(), diffusion, cfg["resolution"], ckpt["step"]
+
+
+# ---------------------------------------------------------------- quality
+
+def update(metric, images, real, device):
+    for s in range(0, len(images), METRIC_BATCH):
+        metric.update(images[s:s + METRIC_BATCH].to(device), real=real)
+
+
+def quality(gen, real, device):
+    """FID on all images, KID on generated even vs real odd positions. gen, real: uint8 (N, 3, H, W)."""
+    n = min(len(gen), len(real))
+    gen, real = gen[:n], real[:n]
+    fid = FrechetInceptionDistance(feature=2048).to(device)
+    update(fid, real, True, device)
+    update(fid, gen, False, device)
+
+    gen_even, real_odd = gen[0::2], real[1::2]
+    m = min(len(gen_even), len(real_odd))
+    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, m)).to(device)
+    update(kid, real_odd[:m], True, device)
+    update(kid, gen_even[:m], False, device)
+    kid_mean, kid_std = kid.compute()
+    return {"n": n, "fid": fid.compute().item(), "kid": kid_mean.item(), "kid_std": kid_std.item()}
+
+
+# ---------------------------------------------------------------- diversity
+
+def group_diversity(images, lpips, device):
+    """Mean pairwise LPIPS and RMS pixel distance of a group of uint8 images (S, 3, H, W)."""
+    x = to_float(images).to(device)
+    pairs = torch.triu_indices(len(x), len(x), 1)
+    rms = (x[pairs[0]] - x[pairs[1]]).pow(2).flatten(1).mean(1).sqrt().mean().item()
+    x01 = images.float().to(device) / 255  # LPIPS with normalize=True expects [0, 1]
+    if x01.shape[-1] < 64:
+        x01 = F.interpolate(x01, size=64, mode="nearest")
+    with torch.no_grad():
+        values = [lpips(x01[i:i + 1], x01[j:j + 1]).item() for i, j in pairs.T.tolist()]
+    return {"lpips": float(np.mean(values)), "pixel_rms": rms}
+
+
+def pick_prompts(rows, splits, n):
+    """n test captions and n OOD captions; the OOD ones go round-robin over the held-out pairs."""
+    test = [rows[i]["caption"] for i in splits["test"][:n]]
+    pools = [[i for i in splits["ood"] if has_pair(rows[i], pair)] for pair in CFG.heldout_pairs]
+    ood = [rows[pools[k % len(pools)][k // len(pools)]]["caption"]
+           for k in range(n) if k // len(pools) < len(pools[k % len(pools)])]
+    return test, ood
+
+
+def evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, n_seeds, guidance, name,
+                       lpips, regenerate):
+    """Sample every prompt with n_seeds seeds. Returns per-prompt diversity and saves a grid."""
+    def make_all():
+        groups = []
+        for s in range(n_seeds):
+            x, _ = diffusion.sample(model, len(prompts), resolution, seed=CFG.seed + s, device=device,
+                                    **cond_kwargs(tokenizer, prompts, device, guidance))
+            groups.append(to_uint8(x))
+        return torch.stack(groups, dim=1)  # (P, S, 3, H, W)
+
+    images = cached(name, make_all, regenerate)
+    per_prompt = [{"prompt": p, **group_diversity(g, lpips, device)} for p, g in zip(prompts, images)]
+    titles = [f"seed {CFG.seed + s}" if p == 0 else "" for p in range(len(prompts)) for s in range(n_seeds)]
+    save_grid(to_float(images.flatten(0, 1)), os.path.join(FIGURES_DIR, name + ".png"), titles, ncols=n_seeds)
+    return per_prompt
+
+
+def mean_of(dicts):
+    return {k: float(np.mean([d[k] for d in dicts])) for k in ("lpips", "pixel_rms")}
+
+
+# ---------------------------------------------------------------- cost
+
+def benchmark(model, diffusion, resolution, device, n, tokenizer=None, guidance=None):
+    """Time of the full T-step sampler for n images and peak GPU memory (MiB, CUDA only)."""
+    kwargs = cond_kwargs(tokenizer, [DEFAULT_PROMPT] * n, device, guidance) if tokenizer else {}
+    # Warm-up forward pass: CUDA/cuDNN initialisation is not timed
+    with torch.no_grad():
+        warm = {k: v[:1] for k, v in kwargs.items() if k != "guidance_scale"}
+        model(torch.zeros(1, 3, resolution, resolution, device=device),
+              torch.zeros(1, dtype=torch.long, device=device), **warm)
+    if device.type == "cuda":
+        gc.collect()  # free the metric networks (Inception, AlexNet) left from the quality step
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+    _, seconds = diffusion.sample(model, n, resolution, seed=CFG.seed, device=device, **kwargs)
+    memory = torch.cuda.max_memory_allocated() / 2 ** 20 if device.type == "cuda" else None
+    return {"n": n, "seconds": seconds, "seconds_per_image": seconds / n, "peak_memory_mib": memory}
+
+
+# ---------------------------------------------------------------- report
+
+def markdown_report(r):
+    lines = ["## Image quality (Inception-v3 features, torchmetrics)", "",
+             "| model | split | n | FID | KID (x1e3) |", "|---|---|---|---|---|"]
+    for label in ("reference", "cond", "uncond"):
+        for split, q in r["quality"].get(label, {}).items():
+            lines.append(f"| {label} | {split} | {q['n']} | {q['fid']:.2f} | "
+                         f"{1e3 * q['kid']:.2f} +- {1e3 * q['kid_std']:.2f} |")
+
+    lines += ["", f"## Diversity across {r['settings']['seeds']} seeds (mean pairwise distance)", "",
+              "| set | LPIPS | pixel RMS |", "|---|---|---|"]
+    for label, d in r["diversity"].items():
+        d = d["mean"] if "mean" in d else d
+        lines.append(f"| {label} | {d['lpips']:.4f} | {d['pixel_rms']:.4f} |")
+
+    lines += ["", f"## Cost (T = {r['cost']['diffusion_steps']} steps, {r['cost']['device']})", "",
+              "| model | parameters | checkpoint (MiB) | n | seconds | s/image | peak memory (MiB) |",
+              "|---|---|---|---|---|---|---|"]
+    for run, c in r["cost"]["models"].items():
+        for b in c["sampling"]:
+            mem = "n/a" if b["peak_memory_mib"] is None else f"{b['peak_memory_mib']:.0f}"
+            lines.append(f"| {run} | {c['parameters']:,} | {c['checkpoint_mib']:.1f} | {b['n']} | "
+                         f"{b['seconds']:.1f} | {b['seconds_per_image']:.3f} | {mem} |")
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--ckpt", default=CKPT_PATH, help="conditional checkpoint")
+    parser.add_argument("--uncond-ckpt", default=None, help="baseline (default checkpoints/uncond/<res>px/last.pt)")
+    parser.add_argument("--skip-uncond", action="store_true", help="do not evaluate the baseline")
+    parser.add_argument("--guidance", type=float, default=CFG.guidance_scale, help="CFG weight w (1 = none)")
+    parser.add_argument("--n-samples", type=int, default=1000, help="max generated images per split")
+    parser.add_argument("--batch", type=int, default=250, help="sampling batch size")
+    parser.add_argument("--n-prompts", type=int, default=4, help="diversity prompts per split (test, ood)")
+    parser.add_argument("--seeds", type=int, default=8, help="seeds per diversity prompt")
+    parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
+    args = parser.parse_args()
+
+    set_seed()
+    device = get_device()
+    rows = load_captions()
+    splits = load_split(rows)
+    model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
+    step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
+    w = f"w{args.guidance:g}"
+
+    eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
+    real = {name: load_real_images(resolution, idx) for name, idx in eval_idx.items()}
+    results = {
+        "settings": {"resolution": resolution, "cond_ckpt": args.ckpt, "cond_step": step,
+                     "guidance": args.guidance, "n_samples": args.n_samples, "seeds": args.seeds,
+                     "n_prompts_per_split": args.n_prompts, "kid_subsets": KID_SUBSETS,
+                     "kid_subset_size": KID_SUBSET_SIZE, "heldout_pairs": CFG.heldout_pairs,
+                     "split_sizes": {k: len(v) for k, v in splits.items()}},
+        "quality": {"reference": {}, "cond": {}}, "diversity": {},
+        "cost": {"device": str(device), "diffusion_steps": diffusion.T, "models": {}},
+    }
+
+    # Reference: random real train images vs the real test / OOD images
+    generator = torch.Generator().manual_seed(CFG.seed)
+    for name, r in real.items():
+        pick = torch.randperm(len(splits["train"]), generator=generator)[:len(r)].tolist()
+        train_imgs = load_real_images(resolution, [splits["train"][i] for i in pick])
+        results["quality"]["reference"][name] = quality(train_imgs, r, device)
+
+    # Conditional model: image i from the caption of real image i
+    for name, idx in eval_idx.items():
+        print(f"Conditional samples: {name}, {len(idx)} captions, guidance {args.guidance:g}")
+        captions = [rows[i]["caption"] for i in idx]
+        gen = cached(f"cond_s{step}_{name}_n{len(idx)}_{w}",
+                     lambda: sample_images(model, diffusion, resolution, device, len(idx), args.batch,
+                                           tokenizer, captions, args.guidance), args.regenerate)
+        results["quality"]["cond"][name] = quality(gen, real[name], device)
+
+    # Diversity across seeds (conditional model) + real reference
+    lpips = LearnedPerceptualImagePatchSimilarity(net_type="alex", normalize=True).to(device).eval()
+    test_prompts, ood_prompts = pick_prompts(rows, splits, args.n_prompts)
+    for name, prompts in (("test", test_prompts), ("ood", ood_prompts)):
+        per_prompt = evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, args.seeds,
+                                        args.guidance, f"cond_s{step}_diversity_{name}_p{len(prompts)}"
+                                        f"_s{args.seeds}_{w}", lpips, args.regenerate)
+        results["diversity"][f"cond, {name} prompts"] = {"mean": mean_of(per_prompt), "per_prompt": per_prompt}
+    groups = []
+    for _ in range(len(test_prompts) + len(ood_prompts)):
+        pick = torch.randperm(len(splits["test"]), generator=generator)[:args.seeds].tolist()
+        groups.append(group_diversity(load_real_images(resolution, [splits["test"][i] for i in pick]),
+                                      lpips, device))
+    results["diversity"]["random real test images"] = mean_of(groups)
+    del lpips
+
+    results["cost"]["models"]["cond"] = {
+        "parameters": model.count_parameters(),
+        "text_encoder_parameters": model.text_encoder.count_parameters(),
+        "unet_parameters": model.unet.count_parameters(),
+        "checkpoint_mib": os.path.getsize(args.ckpt) / 2 ** 20,
+        "sampling": [benchmark(model, diffusion, resolution, device, n, tokenizer, args.guidance)
+                     for n in (1, args.batch)]}
+
+    # Unconditional baseline: one set of samples, compared with both real sets
+    # Explicit path, else checkpoints/uncond/<res>px/last.pt, else the legacy checkpoints/uncond/last.pt
+    candidates = [args.uncond_ckpt] if args.uncond_ckpt else [
+        os.path.join(CFG.checkpoints_dir, "uncond", f"{resolution}px", "last.pt"),
+        os.path.join(CFG.checkpoints_dir, "uncond", "last.pt")]
+    uncond_path = next((p for p in candidates if os.path.exists(p)), candidates[0])
+    if args.skip_uncond:
+        pass
+    elif not os.path.exists(uncond_path):
+        print(f"Warning: no baseline at {uncond_path}, skipped")
+    else:
+        u_model, u_diffusion, u_res, u_step = load_uncond(uncond_path, device)
+        if u_res != resolution:
+            print(f"Warning: baseline at {u_res}px, conditional at {resolution}px: baseline skipped")
+        else:
+            n = max(len(r) for r in real.values())
+            print(f"Unconditional samples: {n}")
+            gen = cached(f"uncond_s{u_step}_n{n}",
+                         lambda: sample_images(u_model, u_diffusion, resolution, device, n, args.batch),
+                         args.regenerate)
+            results["quality"]["uncond"] = {name: quality(gen, r, device) for name, r in real.items()}
+            results["settings"].update(uncond_ckpt=uncond_path, uncond_step=u_step)
+            results["cost"]["models"]["uncond"] = {
+                "parameters": u_model.count_parameters(),
+                "checkpoint_mib": os.path.getsize(uncond_path) / 2 ** 20,
+                "sampling": [benchmark(u_model, u_diffusion, resolution, device, n) for n in (1, args.batch)]}
+
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    path = os.path.join(RESULTS_DIR, f"eval_{resolution}px")
+    with open(path + ".json", "w") as f:
+        json.dump(results, f, indent=2)
+    report = markdown_report(results)
+    with open(path + ".md", "w") as f:
+        f.write(report + "\n")
+    print("\n" + report + f"\n\nResults -> {path}.json / .md")
+
+
+if __name__ == "__main__":
+    main()
