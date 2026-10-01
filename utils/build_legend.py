@@ -67,7 +67,7 @@ def read_attribute_csv(path):
 
 def build_index():
     """Walk the dataset once and cache one row of attribute values per image."""
-    os.makedirs(CFG.cache_dir, exist_ok=True)
+    os.makedirs(CFG.dataset_cache_dir, exist_ok=True)
     rows, n_variants = [], {}
     for sub in sorted(CFG.subfolders):
         folder = os.path.join(CFG.images_dir, sub)

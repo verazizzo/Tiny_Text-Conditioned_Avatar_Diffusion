@@ -30,7 +30,7 @@ PAD, UNK, BOS, EOS = range(len(SPECIALS))
 # Words (hyphenated words stay whole: "medium-length", "tied-up") or commas
 TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*|,")
 
-VOCAB_PATH = os.path.join(CFG.cache_dir, "vocab.json")
+VOCAB_PATH = os.path.join(CFG.dataset_cache_dir, "vocab.json")
 
 
 def split_words(text):

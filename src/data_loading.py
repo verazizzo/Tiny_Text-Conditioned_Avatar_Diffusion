@@ -60,7 +60,7 @@ def split_dataset(dataset):
     - ood: every image with at least one held-out pair (never in training);
     - the other images are shuffled with a fixed seed and divided into
       train / val / test (CFG.val_frac, CFG.test_frac of them).
-    The split is saved to cache/split.csv (image, split).
+    The split is saved to the active dataset cache (image, split).
     """
     rows = dataset.rows
     ood = [i for i, r in enumerate(rows) if has_heldout_pair(r)]
@@ -85,9 +85,9 @@ def split_dataset(dataset):
         dataset.shuffle_indices = set(train)
 
     splits = {"train": train, "val": val, "test": test, "ood": ood}
-    os.makedirs(CFG.cache_dir, exist_ok=True)
+    os.makedirs(CFG.dataset_cache_dir, exist_ok=True)
     split_of = {i: name for name, indices in splits.items() for i in indices}
-    with open(os.path.join(CFG.cache_dir, "split.csv"), "w", newline="") as f:
+    with open(os.path.join(CFG.dataset_cache_dir, "split.csv"), "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["image", "split"])
         for i, r in enumerate(rows):

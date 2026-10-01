@@ -7,7 +7,7 @@
 - Mixed precision (fp16 autocast + GradScaler) only on CUDA: roughly halves
     memory and speeds up training on the T4. MPS runs in full precision. The
     loss is computed in fp32.
-- Checkpoints (checkpoints/<run>/<resolution>px/last.pt) hold model, EMA,
+- Checkpoints (checkpoints/<run>/<dataset>/<resolution>px/last.pt) hold model, EMA,
   optimizer, scaler, step, every RNG state and the loss history, so an
   interrupted run can be resumed exactly without mixing image resolutions.
 - The loss history is also mirrored to history.csv (step, loss) next to
@@ -186,7 +186,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     the sample grids of a conditional model (sampled with CFG.guidance_scale).
     Returns (ema, history) where history is the list of (step, mean loss)
     logged; it is saved in the checkpoint (restored on resume) and in
-    checkpoints/<run>/<resolution>px/history.csv.
+    checkpoints/<run>/<dataset>/<resolution>px/history.csv.
     """
     device = get_device()
     model.to(device).train()
@@ -197,14 +197,16 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     use_amp = CFG.use_amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
-    ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, f"{resolution}px", "last.pt")
+    ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, CFG.dataset_name,
+                             f"{resolution}px", "last.pt")
     history_path = os.path.join(os.path.dirname(ckpt_path), "history.csv")
     step, history = 0, []
-    if resume and os.path.exists(ckpt_path):
-        step, extra = load_checkpoint(ckpt_path, model, ema, optimizer, scaler)
+    load_path = ckpt_path
+    if resume and os.path.exists(load_path):
+        step, extra = load_checkpoint(load_path, model, ema, optimizer, scaler)
         history = list(extra.get("history", []))  # empty for checkpoints saved before history was stored
         ema.num_updates = step  # one EMA update per optimizer step
-        print(f"Resumed {ckpt_path} at step {step}")
+        print(f"Resumed {load_path} at step {step}")
     elif resume:
         print(f"No checkpoint in {ckpt_path}, starting from scratch")
 
@@ -252,7 +254,8 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                                   "guidance_scale": CFG.guidance_scale}
             samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
                                                 seed=CFG.seed, device=device, **preview_kwargs)
-            path = os.path.join(CFG.figures_dir, run_name, f"{run_name}_samples_{step:06d}.png")
+            path = os.path.join(CFG.figures_dir, run_name, CFG.dataset_name,
+                                f"{run_name}_samples_{step:06d}.png")
             save_grid(samples.cpu(), path)
             print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
             start += seconds  # keep sampling out of the s/step timing

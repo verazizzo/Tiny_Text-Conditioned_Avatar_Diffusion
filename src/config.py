@@ -32,8 +32,8 @@ class Config:
     legend_path: str = "legend/attribute_legend.json"
     checkpoints_dir: str = "checkpoints"
 
-    # Subfolders of images_dir to use (each holds 10k avatars). Only "0" is
-    # used for now; add "1".."9" to scale up to the full 100k.
+    # Subfolders of images_dir to use (each holds 10k avatars). Use ("0",)
+    # for 10k or tuple(str(i) for i in range(10)) for the full 100k dataset.
     subfolders: tuple = ("0",)
 
     # Hair in captions: "style" = fine legend name (111 styles),
@@ -107,29 +107,42 @@ class Config:
     figures_dir: str = "figures"
 
     @property
+    def dataset_name(self):
+        """Stable dataset-size label used to separate caches and checkpoints."""
+        return f"{len(self.subfolders) * 10}k"
+
+    @property
+    def dataset_cache_dir(self):
+        # Keep the existing 10k cache location usable; larger dataset caches
+        # live alongside it without overwriting its captions/tokenizer/splits.
+        if self.dataset_name == "10k":
+            return self.cache_dir
+        return os.path.join(self.cache_dir, self.dataset_name)
+
+    @property
     def index_path(self):
-        return os.path.join(self.cache_dir, "attributes.csv")
+        return os.path.join(self.dataset_cache_dir, "attributes.csv")
 
     @property
     def variants_path(self):
-        return os.path.join(self.cache_dir, "n_variants.json")
+        return os.path.join(self.dataset_cache_dir, "n_variants.json")
 
     @property
     def colors_path(self):
-        return os.path.join(self.cache_dir, "color_swatches.json")
+        return os.path.join(self.dataset_cache_dir, "color_swatches.json")
 
     @property
     def captions_path(self):
-        return os.path.join(self.cache_dir, "captions.csv")
+        return os.path.join(self.dataset_cache_dir, "captions.csv")
 
     @property
     def image_cache_path(self):
         # Preprocessed uint8 images, in the same order as captions.csv
-        return os.path.join(self.cache_dir, f"images_{self.resolution}.npy")
+        return os.path.join(self.dataset_cache_dir, f"images_{self.resolution}.npy")
 
     @property
     def config_snapshot_path(self):
-        return os.path.join(self.cache_dir, "config.json")
+        return os.path.join(self.dataset_cache_dir, "config.json")
 
 
 CFG = Config()
@@ -153,6 +166,6 @@ def set_seed(seed=CFG.seed):
 
 def save_config(cfg=CFG):
     """Save the configuration used to build the cached files."""
-    os.makedirs(cfg.cache_dir, exist_ok=True)
+    os.makedirs(cfg.dataset_cache_dir, exist_ok=True)
     with open(cfg.config_snapshot_path, "w") as f:
         json.dump(asdict(cfg), f, indent=2)

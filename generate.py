@@ -1,7 +1,7 @@
 """Generate avatars from a free-text prompt with the trained conditional model.
 
-Loads the EMA weights of checkpoints/cond/<resolution>px/last.pt and the
-vocabulary built on the train split (cache/vocab.json), tokenizes the prompt and
+Loads the EMA weights of checkpoints/cond/<dataset>/<resolution>px/last.pt and
+the vocabulary built on that dataset's train split, tokenizes the prompt and
 runs the reverse diffusion loop of src/diffusion.py with classifier-free guidance.
 
 Run from the project root:
@@ -33,7 +33,8 @@ from src.tokenizer import WordTokenizer, split_words
 from src.training import get_device, save_grid
 from src.unet import TextConditionedUNet, UNet
 
-CKPT_PATH = os.path.join(CFG.checkpoints_dir, "cond", f"{CFG.resolution}px", "last.pt")
+CKPT_PATH = os.path.join(CFG.checkpoints_dir, "cond", CFG.dataset_name,
+                         f"{CFG.resolution}px", "last.pt")
 DEFAULT_PROMPT = ("a cartoon avatar with short red hair, pale skin, round face, green eyes, "
                   "no glasses, no facial hair")
 
@@ -50,7 +51,8 @@ def load_model(ckpt_path=CKPT_PATH, device=None):
     """
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f"No checkpoint at {ckpt_path}: train the conditional model "
-                                f"(py train.py) or pass another one with --ckpt")
+                                f"(py train.py) or pass another one with --ckpt. "
+                                f"Active dataset: {CFG.dataset_name}.")
     device = device or get_device()
     tokenizer = WordTokenizer.load()
     model = TextConditionedUNet(TextEncoder(len(tokenizer), tokenizer.max_len),

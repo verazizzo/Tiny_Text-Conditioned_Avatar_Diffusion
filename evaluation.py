@@ -1,7 +1,7 @@
 """Evaluation of the trained models: image quality, diversity across seeds, cost.
 
-Compares the conditional model (checkpoints/cond/<res>px/last.pt) with the
-unconditional baseline (checkpoints/uncond/<res>px/last.pt) on the two test
+Compares the conditional model (checkpoints/cond/<dataset>/<res>px/last.pt) with the
+unconditional baseline (checkpoints/uncond/<dataset>/<res>px/last.pt) on the two test
 sets of the compositional split saved in cache/split.csv:
 - ordinary test ("test"): attribute combinations also seen in training;
 - compositional OOD ("ood"): images with at least one held-out attribute pair
@@ -50,7 +50,7 @@ subsets). Generated images are cached as uint8 in cache/eval/ (name = run,
 checkpoint step, split, number of images, guidance), so the metrics can be
 recomputed without sampling again (--regenerate to resample).
 
-Outputs: results/eval_<res>px.json and .md, grids in figures/eval/.
+Outputs: results/eval_<dataset>_<res>px.json and .md, grids in figures/eval/<dataset>/.
 
 Run from the project root:
     py evaluation.py
@@ -78,9 +78,9 @@ from src.training import get_device, save_grid
 from src.unet import UNet
 from utils.build_legend import load_captions
 
-EVAL_CACHE_DIR = os.path.join(CFG.cache_dir, "eval")
+EVAL_CACHE_DIR = os.path.join(CFG.dataset_cache_dir, "eval")
 RESULTS_DIR = "results"
-FIGURES_DIR = os.path.join(CFG.figures_dir, "eval")
+FIGURES_DIR = os.path.join(CFG.figures_dir, "eval", CFG.dataset_name)
 KID_SUBSETS = 50
 KID_SUBSET_SIZE = 100
 METRIC_BATCH = 200
@@ -90,7 +90,7 @@ METRIC_BATCH = 200
 
 def load_split(rows):
     """{split: [row indices]} from the saved cache/split.csv (the split the models were trained on)."""
-    with open(os.path.join(CFG.cache_dir, "split.csv"), newline="") as f:
+    with open(os.path.join(CFG.dataset_cache_dir, "split.csv"), newline="") as f:
         split_of = {r["image"]: r["split"] for r in csv.DictReader(f)}
     splits = {}
     for i, row in enumerate(rows):
@@ -100,7 +100,7 @@ def load_split(rows):
 
 def load_real_images(resolution, indices):
     """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution."""
-    path = os.path.join(CFG.cache_dir, f"images_{resolution}.npy")
+    path = os.path.join(CFG.dataset_cache_dir, f"images_{resolution}.npy")
     if not os.path.exists(path):
         raise FileNotFoundError(f"{path} missing: preprocess the images at {resolution}px first")
     images = np.load(path, mmap_mode="r")[np.asarray(indices)]  # (N, H, W, 3), order of `indices`
@@ -285,7 +285,8 @@ def markdown_report(r):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ckpt", default=CKPT_PATH, help="conditional checkpoint")
-    parser.add_argument("--uncond-ckpt", default=None, help="baseline (default checkpoints/uncond/<res>px/last.pt)")
+    parser.add_argument("--uncond-ckpt", default=None,
+                        help="baseline (default checkpoints/uncond/<dataset>/<res>px/last.pt)")
     parser.add_argument("--skip-uncond", action="store_true", help="do not evaluate the baseline")
     parser.add_argument("--guidance", type=float, default=CFG.guidance_scale, help="CFG weight w (1 = none)")
     parser.add_argument("--n-samples", type=int, default=1000, help="max generated images per split")
@@ -356,8 +357,9 @@ def main():
                      for n in (1, args.batch)]}
 
     # Unconditional baseline: one set of samples, compared with both real sets
-    # Explicit path, else checkpoints/uncond/<res>px/last.pt, else the legacy checkpoints/uncond/last.pt
+    # Explicit path, else dataset-specific path
     candidates = [args.uncond_ckpt] if args.uncond_ckpt else [
+        os.path.join(CFG.checkpoints_dir, "uncond", CFG.dataset_name, f"{resolution}px", "last.pt"),
         os.path.join(CFG.checkpoints_dir, "uncond", f"{resolution}px", "last.pt"),
         os.path.join(CFG.checkpoints_dir, "uncond", "last.pt")]
     uncond_path = next((p for p in candidates if os.path.exists(p)), candidates[0])
@@ -383,7 +385,7 @@ def main():
                 "sampling": [benchmark(u_model, u_diffusion, resolution, device, n) for n in (1, args.batch)]}
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
-    path = os.path.join(RESULTS_DIR, f"eval_{resolution}px")
+    path = os.path.join(RESULTS_DIR, f"eval_{CFG.dataset_name}_{resolution}px")
     with open(path + ".json", "w") as f:
         json.dump(results, f, indent=2)
     report = markdown_report(results)

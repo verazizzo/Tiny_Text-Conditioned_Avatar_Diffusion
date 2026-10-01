@@ -8,7 +8,7 @@ Two models (the two minimum experiments of the brief):
 Run from the project root:
     py train.py                 # conditional model, from scratch
     py train.py --uncond        # unconditional baseline
-    py train.py --resume        # continue from checkpoints/<run>/<resolution>px/last.pt
+    py train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
     py train.py --steps 20000   # override CFG.train_steps
 """
 
