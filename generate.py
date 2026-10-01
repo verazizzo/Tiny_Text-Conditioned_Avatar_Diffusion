@@ -138,7 +138,7 @@ def run_gui(args):
         inputs=[gr.Textbox(label="Prompt", value=DEFAULT_PROMPT),
                 gr.Number(label="Seed", value=123, precision=0),
                 gr.Slider(1, 16, value=1, step=1, label="Images"),
-                gr.Slider(1.0, 8.0, value=CFG.guidance_scale, step=0.5, label="Guidance scale (1 = none)")],
+                gr.Slider(1.0, 8.0, value=CFG.guidance_scale, step=0.5, label="Guidance scale")],
         outputs=[gr.Gallery(label="Generated avatars", columns=4), gr.Textbox(label="Info")],
         title="Tiny Text-Conditioned Avatar Diffusion",
         description=f"Vocabulary: {len(tokenizer)} tokens, built on the train split only. "
