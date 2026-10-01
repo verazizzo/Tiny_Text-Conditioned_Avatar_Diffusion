@@ -35,4 +35,4 @@ torchvision==0.29.0
 tqdm==4.70.1
 typing_extensions==4.16.0
 urllib3==2.8.0
-gradio==2.0.3
+gradio
