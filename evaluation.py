@@ -34,9 +34,14 @@ Metrics (the mandatory ones of the brief, sec. 7):
      polynomial kernel k(x, y) = (x.y / d + 1)^3, averaged over
      KID_SUBSETS random subsets of KID_SUBSET_SIZE images (mean +- std). It is
      unbiased, so it is the more reliable of the two at our sample sizes.
-   - Reference floor: the same metrics between a random subset of REAL train
-     images and the real test/OOD images (what a perfect generator would
-     score with this many samples).
+     Generated image i is paired with real image i (same caption), so in each
+     subset the generated and real images are taken from disjoint indices,
+     which keeps the two samples independent as the estimator requires.
+   - Reference: the same metrics between a random subset of REAL train
+     images and the real test/OOD images (what a perfect unconditional
+     generator would score with this many samples). It is not a strict floor
+     for the conditional model: its sets are matched caption by caption to the
+     real ones, so their attribute mix is closer than that of a random subset.
 
 2. Diversity across seeds. For a few test and OOD prompts (the OOD ones cover
    every held-out pair), the same prompt is sampled with --seeds different
@@ -276,12 +281,17 @@ def kid(f1, f2, n_subsets=KID_SUBSETS, subset_size=KID_SUBSET_SIZE, seed=CFG.see
     Source: sec. 4 and App. of [2] (polynomial kernel, unbiased estimator,
     average over subsets as in their reference implementation)."""
     d = f1.shape[1]
-    m = min(subset_size, len(f1), len(f2))
+    # Generated image i comes from the caption of real image i, so x_i and y_i
+    # are not independent, while the unbiased estimator assumes they are (paired
+    # terms in k(x, y) bias the MMD downwards, even below 0). The two subsets are
+    # therefore drawn from DISJOINT index sets: one permutation, first m indices
+    # for x, the next m for y.
+    m = min(subset_size, min(len(f1), len(f2)) // 2)
     generator = torch.Generator().manual_seed(seed)
     values = []
     for _ in range(n_subsets):
-        x = f1[torch.randperm(len(f1), generator=generator)[:m]]
-        y = f2[torch.randperm(len(f2), generator=generator)[:m]]
+        perm = torch.randperm(min(len(f1), len(f2)), generator=generator)
+        x, y = f1[perm[:m]], f2[perm[m:2 * m]]
         kxx, kyy, kxy = (x @ x.T / d + 1) ** 3, (y @ y.T / d + 1) ** 3, (x @ y.T / d + 1) ** 3
         mmd = ((kxx.sum() - kxx.diagonal().sum()) / (m * (m - 1))
                + (kyy.sum() - kyy.diagonal().sum()) / (m * (m - 1))
@@ -481,7 +491,7 @@ def markdown_report(results):
     lines = ["## Image quality (features of the from-scratch AvatarFeatureNet)", "",
              "| model | split | n | FID | KID (x1e3) |", "|---|---|---|---|---|"]
     for split, q in results["reference"].items():
-        lines.append(f"| real train (floor) | {split} | {q['n_gen']} | {q['fid']:.2f} | "
+        lines.append(f"| real train (reference) | {split} | {q['n_gen']} | {q['fid']:.2f} | "
                      f"{1e3 * q['kid']:.2f} +- {1e3 * q['kid_std']:.2f} |")
     for run, by_guidance in (("cond", results["cond"]), ("uncond", results.get("uncond") or {})):
         for key, splits in by_guidance.items():
@@ -533,7 +543,7 @@ def main():
     parser.add_argument("--seeds", type=int, default=8, help="seeds per diversity prompt")
     parser.add_argument("--timing-batch", type=int, default=64, help="batch size of the timing benchmark")
     parser.add_argument("--skip-timing", action="store_true", help="no sampling-time benchmark")
-    parser.add_argument("--feature-epochs", type=int, default=15, help="epochs of the feature net")
+    parser.add_argument("--feature-epochs", type=int, default=30, help="epochs of the feature net")
     parser.add_argument("--retrain-features", action="store_true", help="retrain the feature net")
     parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
     args = parser.parse_args()
