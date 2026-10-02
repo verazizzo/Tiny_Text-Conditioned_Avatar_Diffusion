@@ -5,20 +5,28 @@ Two models (the two minimum experiments of the brief):
   trained with classifier-free guidance (run "cond");
 - unconditional baseline (--uncond): the same U-Net without text (run "uncond").
 
-Run from the project root:
-    py train.py                 # conditional model, from scratch
-    py train.py --uncond        # unconditional baseline
-    py train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
-    py train.py --steps 20000   # override CFG.train_steps
+Run from the project root with the Python of the venv (venv/Scripts/python.exe
+on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
+    python train.py                 # conditional model, from scratch
+    python train.py --uncond        # unconditional baseline
+    python train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
+    python train.py --steps 20000   # override CFG.train_steps
+    python train.py --allow-cpu     # train even if no CUDA/MPS GPU is found (very slow)
+
+The machine is kept awake during training (see keep_awake in src/training.py);
+on a laptop keep it plugged in and do not close the lid.
 """
 
 import argparse
+import sys
+
+import torch
 
 from src.config import CFG, set_seed
 from src.data_loading import setup_data
 from src.diffusion import GaussianDiffusion, save_forward_preview
 from src.text_encoder import TextEncoder
-from src.training import train_loop
+from src.training import get_device, train_loop
 from src.unet import TextConditionedUNet, UNet
 
 
@@ -27,7 +35,14 @@ def main():
     parser.add_argument("--uncond", action="store_true", help="train the unconditional baseline")
     parser.add_argument("--resume", action="store_true", help="resume from the last checkpoint")
     parser.add_argument("--steps", type=int, default=CFG.train_steps, help="total optimizer steps")
+    parser.add_argument("--allow-cpu", action="store_true", help="train on the CPU if no GPU is available")
     args = parser.parse_args()
+
+    # A Python without the GPU build of PyTorch would silently train on the CPU
+    if get_device().type == "cpu" and not args.allow_cpu:
+        sys.exit(f"No CUDA or MPS GPU available to PyTorch {torch.__version__} of {sys.executable}.\n"
+                 "Run with the Python of the venv (venv/Scripts/python.exe on Windows, "
+                 "venv/bin/python on macOS), or pass --allow-cpu to train on the CPU.")
 
     set_seed()
     loaders, tokenizer = setup_data()

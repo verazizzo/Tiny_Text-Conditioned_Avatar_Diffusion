@@ -51,7 +51,7 @@ def load_model(ckpt_path=CKPT_PATH, device=None):
     """
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f"No checkpoint at {ckpt_path}: train the conditional model "
-                                f"(py train.py) or pass another one with --ckpt. "
+                                f"(python train.py) or pass another one with --ckpt. "
                                 f"Active dataset: {CFG.dataset_name}.")
     device = device or get_device()
     tokenizer = WordTokenizer.load()

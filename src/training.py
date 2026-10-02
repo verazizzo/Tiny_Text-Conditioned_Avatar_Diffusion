@@ -32,9 +32,11 @@ References:
 
 import copy
 import csv
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 import random
+import subprocess
+import sys
 import time
 from dataclasses import asdict
 
@@ -164,6 +166,38 @@ def infinite(loader):
         yield from loader
 
 
+@contextmanager
+def keep_awake():
+    """Keep the computer from going to idle sleep while training.
+
+    A laptop that sleeps freezes the run until it wakes up. Windows:
+    SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED), reset on exit.
+    macOS: `caffeinate -i -s -w <pid>` (-s only while on AC power; -w makes it
+    exit by itself if Python dies). Closing the lid still sleeps the machine.
+    """
+    handle = None
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            es_continuous, es_system_required = 0x80000000, 0x00000001
+            ctypes.windll.kernel32.SetThreadExecutionState(es_continuous | es_system_required)
+            handle = "win32"
+        elif sys.platform == "darwin":
+            handle = subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(os.getpid())])
+        else:
+            print("keep_awake: not supported on this OS, make sure the machine does not sleep")
+    except Exception as exc:  # never stop a training run because of this
+        print(f"keep_awake: could not prevent sleep ({exc})")
+    try:
+        yield
+    finally:
+        if handle == "win32":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        elif handle is not None:
+            handle.terminate()
+
+
 def get_device():
     if torch.cuda.is_available():
         return torch.device("cuda")
@@ -216,49 +250,50 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    running, start = [], time.perf_counter()
-    batches = infinite(loader)
-    while step < steps:
-        images, _, ids, mask, _ = next(batches)
-        images = images.to(device)
-        if prepare_batch is not None:
-            images = prepare_batch(images)
-        model_kwargs = {"ids": ids.to(device), "mask": mask.to(device)} if conditional else {}
+    with keep_awake():
+        running, start = [], time.perf_counter()
+        batches = infinite(loader)
+        while step < steps:
+            images, _, ids, mask, _ = next(batches)
+            images = images.to(device)
+            if prepare_batch is not None:
+                images = prepare_batch(images)
+            model_kwargs = {"ids": ids.to(device), "mask": mask.to(device)} if conditional else {}
 
-        amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
-        with amp_context:
-            loss = diffusion.training_loss(model, images, **model_kwargs)
-        optimizer.zero_grad(set_to_none=True)
-        scaler.scale(loss).backward()
-        scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
-        torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.grad_clip)
-        scaler.step(optimizer)
-        scaler.update()
-        ema.update(model)
-        step += 1
-        running.append(loss.item())
+            amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
+            with amp_context:
+                loss = diffusion.training_loss(model, images, **model_kwargs)
+            optimizer.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
+            torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.grad_clip)
+            scaler.step(optimizer)
+            scaler.update()
+            ema.update(model)
+            step += 1
+            running.append(loss.item())
 
-        if step % log_every == 0 or step == steps:
-            mean = sum(running) / len(running)
-            history.append((step, mean))
-            save_history(history_path, history)
-            print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
-            running, start = [], time.perf_counter()
-        if step % ckpt_every == 0 or step == steps:
-            save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra={"history": history})
-        if step % sample_every == 0 or step == steps:
-            # Fixed seed: the grids of different steps are directly comparable
-            preview_kwargs = {}
-            if conditional:
-                preview_kwargs = {"ids": preview_cond[0].to(device), "mask": preview_cond[1].to(device),
-                                  "guidance_scale": CFG.guidance_scale}
-            samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
-                                                seed=CFG.seed, device=device, **preview_kwargs)
-            path = os.path.join(CFG.figures_dir, run_name, CFG.dataset_name,
-                                f"{run_name}_samples_{step:06d}.png")
-            save_grid(samples.cpu(), path)
-            print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
-            start += seconds  # keep sampling out of the s/step timing
+            if step % log_every == 0 or step == steps:
+                mean = sum(running) / len(running)
+                history.append((step, mean))
+                save_history(history_path, history)
+                print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
+                running, start = [], time.perf_counter()
+            if step % ckpt_every == 0 or step == steps:
+                save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra={"history": history})
+            if step % sample_every == 0 or step == steps:
+                # Fixed seed: the grids of different steps are directly comparable
+                preview_kwargs = {}
+                if conditional:
+                    preview_kwargs = {"ids": preview_cond[0].to(device), "mask": preview_cond[1].to(device),
+                                      "guidance_scale": CFG.guidance_scale}
+                samples, seconds = diffusion.sample(ema.model, CFG.n_preview_samples, resolution,
+                                                    seed=CFG.seed, device=device, **preview_kwargs)
+                path = os.path.join(CFG.figures_dir, run_name, CFG.dataset_name,
+                                    f"{run_name}_samples_{step:06d}.png")
+                save_grid(samples.cpu(), path)
+                print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
+                start += seconds  # keep sampling out of the s/step timing
 
     if device.type == "cuda":
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")

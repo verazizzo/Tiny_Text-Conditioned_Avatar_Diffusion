@@ -29,7 +29,7 @@ class CartoonDatasetWithAttributes(Dataset):
         self.rows = load_captions()
         self.images = load_preprocessed_images()
         if len(self.images) != len(self.rows):
-            raise RuntimeError("preprocessed images out of date: run `py train.py`")
+            raise RuntimeError("preprocessed images out of date: run `python train.py`")
         self.attributes = [k for k in self.rows[0] if k not in ("image", "caption")]
         # Index -> English name mapping, used to label the attributes
         self.legend = load_legend()
