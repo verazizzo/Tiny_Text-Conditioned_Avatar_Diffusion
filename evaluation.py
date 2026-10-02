@@ -18,12 +18,17 @@ Metrics (mandatory ones of the brief, sec. 7):
    Images are passed as uint8 (N, 3, H, W) in [0, 255]; torchmetrics resizes
    them to 299x299 internally (bilinear), as in the reference implementation.
    - FID (Heusel et al. 2017): Frechet distance between Gaussians fitted to the
-     real and generated features.
+     real and generated features. With fewer images (~1000) than features
+     (2048) the covariance estimate is rank-deficient and FID is biased upwards,
+     the more the smaller n: FID values are compared only at equal n.
    - KID (Binkowski et al. 2018): unbiased MMD^2 with the polynomial kernel
-     (x.y / d + 1)^3, averaged over random subsets (mean +- std). Generated
-     image i and real image i share the caption, i.e. they are not independent
-     as the estimator assumes: KID uses the generated images at EVEN positions
-     and the real ones at ODD positions.
+     (x.y / d + 1)^3, averaged over random subsets (mean +- std); the more
+     reliable of the two at our sample sizes. Generated image i and real image i
+     share the caption, so they are not independent as the estimator assumes.
+     torchmetrics draws the real and generated subsets with two independent
+     permutations, so a same-caption pair (i, i) is only a fraction 1/n of the
+     cross terms k(x, y): the resulting downward bias is negligible (~0.1% at
+     n = 1000) and all images are used.
    - Reference: the same metrics between random REAL train images (same number)
      and the real test / OOD images, i.e. the value of a "perfect" generator
      with this sample size.
@@ -172,18 +177,14 @@ def update(metric, images, real, device):
 
 
 def quality(gen, real, device):
-    """FID on all images, KID on generated even vs real odd positions. gen, real: uint8 (N, 3, H, W)."""
+    """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
     n = min(len(gen), len(real))
     gen, real = gen[:n], real[:n]
     fid = FrechetInceptionDistance(feature=2048).to(device)
-    update(fid, real, True, device)
-    update(fid, gen, False, device)
-
-    gen_even, real_odd = gen[0::2], real[1::2]
-    m = min(len(gen_even), len(real_odd))
-    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, m)).to(device)
-    update(kid, real_odd[:m], True, device)
-    update(kid, gen_even[:m], False, device)
+    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, n)).to(device)
+    for metric in (fid, kid):
+        update(metric, real, True, device)
+        update(metric, gen, False, device)
     kid_mean, kid_std = kid.compute()
     return {"n": n, "fid": fid.compute().item(), "kid": kid_mean.item(), "kid_std": kid_std.item()}
 
