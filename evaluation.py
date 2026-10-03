@@ -11,7 +11,7 @@ The conditional model generates image i from the caption of real image i, so
 each generated set should match the real set of the same split. The baseline
 cannot follow captions: the same unconditional samples are compared with both.
 
-Metrics (mandatory ones of the brief, sec. 7):
+Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
 
 1. Image quality: FID and KID with torchmetrics (backend torch-fidelity).
    Features: pool3 layer (2048-d) of Inception-v3 pretrained on ImageNet.
@@ -51,6 +51,19 @@ Metrics (mandatory ones of the brief, sec. 7):
    sampling time of the full T-step sampler (1 image and a batch, after a
    warm-up pass) and peak GPU memory allocated during sampling (CUDA only).
 
+4. Conditioning: attribute accuracy. An attribute classifier trained from
+   scratch on the real train images (src/attribute_classifier.py,
+   train_classifier.py) reads the captioned attributes back from each image;
+   they are compared with the caption the image was generated from. Reported
+   per attribute, as mean accuracy, as exact match (all attributes right) and,
+   on OOD, for every held-out pair: both attributes right together (the direct
+   answer to the compositional question) and each alone. Rows: the real
+   test/OOD images (ceiling: classifier errors), the conditional model, and
+   the unconditional samples scored against the same captions (floor: what
+   matching a caption by chance gives). Attributes that are not in the caption
+   or not visible (eye color behind sunglasses) are not scored. Skipped with
+   a warning if the classifier checkpoint does not exist.
+
 Model choices are made on the val split, never here: the checkpoint (best.pt,
 chosen by val loss during training) and the guidance scale (default: the one
 chosen on val by tune_guidance.py for the same checkpoint, else
@@ -83,11 +96,13 @@ from torchmetrics.image.kid import KernelInceptionDistance
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 from generate import CKPT_PATH, DEFAULT_PROMPT, default_ckpt, load_model
+from src.attribute_classifier import (ATTRIBUTES, accuracy_report, classifier_ckpt, load_classifier,
+                                      make_targets, predict)
 from src.config import CFG, set_seed
 from src.diffusion import GaussianDiffusion
 from src.training import get_device, save_grid
 from src.unet import UNet
-from utils.build_legend import load_captions
+from utils.build_legend import legend_name, load_captions, load_legend
 
 EVAL_CACHE_DIR = os.path.join(CFG.dataset_cache_dir, "eval")
 RESULTS_DIR = "results"
@@ -265,6 +280,13 @@ def mean_of(dicts):
     return {k: float(np.mean([d[k] for d in dicts])) for k in ("lpips", "pixel_rms")}
 
 
+# ---------------------------------------------------------------- conditioning
+
+def pair_label(pair, legend):
+    """Readable name of a held-out pair, e.g. 'red hair_color + green eye_color'."""
+    return " + ".join(f"{legend_name(legend, attr, value)} {attr}" for attr, value in pair)
+
+
 # ---------------------------------------------------------------- cost
 
 def benchmark(model, diffusion, resolution, device, n, tokenizer=None, guidance=None):
@@ -300,6 +322,21 @@ def markdown_report(r):
         d = d["mean"] if "mean" in d else d
         lines.append(f"| {label} | {d['lpips']:.4f} | {d['pixel_rms']:.4f} |")
 
+    if r.get("conditioning"):
+        lines += ["", "## Conditioning: attribute accuracy (attribute classifier trained from scratch)", "",
+                  "| model | split | n | mean | exact match | " + " | ".join(ATTRIBUTES) + " |",
+                  "|---|---|---|---|---|" + "---|" * len(ATTRIBUTES)]
+        for label, per_split in r["conditioning"].items():
+            for split, c in per_split.items():
+                lines.append(f"| {label} | {split} | {c['n']} | {c['mean']:.3f} | {c['exact_match']:.3f} | "
+                             + " | ".join(f"{c['per_attribute'][a]:.3f}" for a in ATTRIBUTES) + " |")
+        lines += ["", "### Held-out pairs (OOD captions, images where both attributes are visible)", "",
+                  "| model | pair | n | both right | first right | second right |", "|---|---|---|---|---|---|"]
+        for label, per_split in r["conditioning"].items():
+            for p in per_split.get("ood", {}).get("heldout_pairs", []):
+                lines.append(f"| {label} | {p['label']} | {p['n']} | {p['both']:.3f} | "
+                             f"{p['each'][0]:.3f} | {p['each'][1]:.3f} |")
+
     lines += ["", f"## Cost (T = {r['cost']['diffusion_steps']} steps, {r['cost']['device']})", "",
               "| model | parameters | checkpoint (MiB) | n | seconds | s/image | peak memory (MiB) |",
               "|---|---|---|---|---|---|---|"]
@@ -327,6 +364,8 @@ def main():
                         help="sampling batch size (64 at 64px with guidance needs ~2 GB of GPU memory)")
     parser.add_argument("--n-prompts", type=int, default=4, help="diversity prompts per split (test, ood)")
     parser.add_argument("--seeds", type=int, default=8, help="seeds per diversity prompt")
+    parser.add_argument("--classifier-ckpt", default=None,
+                        help="attribute classifier (default checkpoints/classifier/<dataset>/<res>px/best.pt)")
     parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
     args = parser.parse_args()
 
@@ -348,9 +387,39 @@ def main():
                      "n_prompts_per_split": args.n_prompts, "kid_subsets": KID_SUBSETS,
                      "kid_subset_size": KID_SUBSET_SIZE, "heldout_pairs": CFG.heldout_pairs,
                      "split_sizes": {k: len(v) for k, v in splits.items()}},
-        "quality": {"reference": {}, "cond": {}}, "diversity": {},
+        "quality": {"reference": {}, "cond": {}}, "diversity": {}, "conditioning": {},
         "cost": {"device": str(device), "diffusion_steps": diffusion.T, "models": {}},
     }
+
+    # Conditioning: attribute classifier (evaluation only), caption targets of every image
+    legend = load_legend()
+    clf_path = args.classifier_ckpt or classifier_ckpt(resolution)
+    classifier = None
+    if not os.path.exists(clf_path):
+        print(f"Warning: no attribute classifier at {clf_path} (run train_classifier.py): conditioning skipped")
+    else:
+        # On CPU: it is small, and on the GPU it would inflate the peak memory measured by benchmark()
+        classifier, clf_names, clf_res = load_classifier(clf_path, torch.device("cpu"))
+        if clf_res != resolution:
+            print(f"Warning: classifier at {clf_res}px, model at {resolution}px: conditioning skipped")
+            classifier = None
+        else:
+            targets = make_targets(rows, legend, clf_names)
+            results["settings"]["classifier_ckpt"] = clf_path
+
+    def conditioning(label, images, split):
+        """Attribute accuracy of images[k] vs the caption of eval_idx[split][k]."""
+        if classifier is None:
+            return
+        idx = eval_idx[split]
+        report = accuracy_report(predict(classifier, images[:len(idx)], torch.device("cpu")), targets[idx],
+                                 [rows[i] for i in idx], CFG.heldout_pairs)
+        for p in report["heldout_pairs"]:
+            p["label"] = pair_label(p["pair"], legend)
+        results["conditioning"].setdefault(label, {})[split] = report
+
+    for name, r in real.items():
+        conditioning("real (ceiling)", r, name)
 
     # Reference: random real train images vs the real test / OOD images
     generator = torch.Generator().manual_seed(CFG.seed)
@@ -367,6 +436,7 @@ def main():
                      lambda: sample_images(model, diffusion, resolution, device, len(idx), args.batch,
                                            tokenizer, captions, args.guidance), args.regenerate)
         results["quality"]["cond"][name] = quality(gen, real[name], device)
+        conditioning("cond", gen, name)
 
     # Diversity across seeds (conditional model) + real reference
     lpips = LearnedPerceptualImagePatchSimilarity(net_type="alex", normalize=True).to(device).eval()
@@ -414,6 +484,8 @@ def main():
                          lambda: sample_images(u_model, u_diffusion, resolution, device, n, args.batch),
                          args.regenerate)
             results["quality"]["uncond"] = {name: quality(gen, r, device) for name, r in real.items()}
+            for name in real:
+                conditioning("uncond (floor)", gen, name)
             results["settings"].update(uncond_ckpt=uncond_path, uncond_step=u_step)
             results["cost"]["models"]["uncond"] = {
                 "parameters": u_model.count_parameters(),
