@@ -61,7 +61,8 @@ Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
    test/OOD images (ceiling: classifier errors), the conditional model, and
    the unconditional samples scored against the same captions (floor: what
    matching a caption by chance gives). Attributes that are not in the caption
-   or not visible (eye color behind sunglasses) are not scored. Skipped with
+   (glasses color without glasses, hair color of the bald head, eye color
+   behind sunglasses: invisible, so not captioned) are not scored. Skipped with
    a warning if the classifier checkpoint does not exist.
 
 Model choices are made on the val split, never here: the checkpoint (best.pt,
@@ -99,6 +100,7 @@ from generate import CKPT_PATH, DEFAULT_PROMPT, default_ckpt, load_model
 from src.attribute_classifier import (ATTRIBUTES, accuracy_report, classifier_ckpt, load_classifier,
                                       make_targets, predict)
 from src.config import CFG, set_seed
+from src.data_loading import has_pair
 from src.diffusion import GaussianDiffusion
 from src.training import get_device, save_grid
 from src.unet import UNet
@@ -165,10 +167,6 @@ def to_float(x):
     """uint8 (N, 3, H, W) -> float in CFG.normalize_range (as the model sees images)."""
     low, high = CFG.normalize_range
     return x.float() / 255 * (high - low) + low
-
-
-def has_pair(row, pair):
-    return all(row[attr] == value for attr, value in pair)
 
 
 # ---------------------------------------------------------------- sampling
@@ -250,9 +248,11 @@ def group_diversity(images, lpips, device):
 
 
 def pick_prompts(rows, splits, n):
-    """n test captions and n OOD captions; the OOD ones go round-robin over the held-out pairs."""
+    """n test captions and n OOD captions; the OOD ones go round-robin over the held-out pairs
+    (an image is in the pool of a pair only if the pair is visible, i.e. captioned)."""
+    legend = load_legend()
     test = [rows[i]["caption"] for i in splits["test"][:n]]
-    pools = [[i for i in splits["ood"] if has_pair(rows[i], pair)] for pair in CFG.heldout_pairs]
+    pools = [[i for i in splits["ood"] if has_pair(rows[i], pair, legend)] for pair in CFG.heldout_pairs]
     ood = [rows[pools[k % len(pools)][k // len(pools)]]["caption"]
            for k in range(n) if k // len(pools) < len(pools[k % len(pools)])]
     return test, ood

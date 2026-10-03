@@ -15,7 +15,7 @@ from src.config import CFG
 from src.download_dataset import download_dataset
 from src.preprocessing import load_preprocessed_images, normalize, preprocess_images
 from src.tokenizer import build_tokenizer, make_collate
-from utils.build_legend import build_captions, build_index, check_legend, load_captions, load_legend, make_caption
+from utils.build_legend import build_captions, captioned, build_index, check_legend, load_captions, load_legend, make_caption
 
 
 class CartoonDatasetWithAttributes(Dataset):
@@ -49,15 +49,23 @@ class CartoonDatasetWithAttributes(Dataset):
         return image, labels, caption
 
 
-def has_heldout_pair(row):
-    """True if the image contains at least one of CFG.heldout_pairs."""
-    return any(all(row[attr] == value for attr, value in pair) for pair in CFG.heldout_pairs)
+def has_pair(row, pair, legend):
+    """True if `row` has the attribute pair AND both attributes are named in its
+    caption. A pair hidden in the image (hair color on the bald head, eye color
+    behind sunglasses) is not in the caption either, so it is not held out."""
+    return all(row[attr] == value and captioned(legend, row, attr) for attr, value in pair)
+
+
+def has_heldout_pair(row, legend):
+    """True if the image contains at least one visible CFG.heldout_pairs."""
+    return any(has_pair(row, pair, legend) for pair in CFG.heldout_pairs)
 
 
 def split_dataset(dataset):
     """Compositional split into train / val / test / ood.
 
-    - ood: every image with at least one held-out pair (never in training);
+    - ood: every image with at least one visible held-out pair (never in
+      training); a pair that is invisible, and so not captioned, does not count;
     - the other images are shuffled with a fixed seed and divided into
       train / val / test (CFG.val_frac, CFG.test_frac of them).
     Roles: train fits the weights; val is used for every model choice
@@ -65,9 +73,9 @@ def split_dataset(dataset):
     tune_guidance.py); test and ood are only measured once, in evaluation.py.
     The split is saved to the active dataset cache (image, split).
     """
-    rows = dataset.rows
-    ood = [i for i, r in enumerate(rows) if has_heldout_pair(r)]
-    rest = [i for i, r in enumerate(rows) if not has_heldout_pair(r)]
+    rows, legend = dataset.rows, dataset.legend
+    ood = [i for i, r in enumerate(rows) if has_heldout_pair(r, legend)]
+    rest = [i for i, r in enumerate(rows) if not has_heldout_pair(r, legend)]
 
     order = torch.randperm(len(rest), generator=torch.Generator().manual_seed(CFG.seed)).tolist()
     rest = [rest[i] for i in order]
@@ -77,7 +85,7 @@ def split_dataset(dataset):
 
     # Checks: no held-out pair in training, but each single value of the
     # pairs is still seen in training (otherwise the test is not compositional)
-    assert not any(has_heldout_pair(rows[i]) for i in train)
+    assert not any(has_heldout_pair(rows[i], legend) for i in train)
     for pair in CFG.heldout_pairs:
         for attr, value in pair:
             if not any(rows[i][attr] == value for i in train):

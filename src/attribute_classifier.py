@@ -13,12 +13,11 @@ are not in the captions, so they are not scored.
 - Classes are the distinct LEGEND NAMES of each attribute, not the raw dataset
   values: values sharing a name (e.g. visually identical hair styles) give the
   same caption, so the prompt cannot distinguish them and neither does the metric.
-- Attributes absent from the caption are masked (target -1): glasses color
-  when there are no glasses, hair color for the plain bald head (hair == 0).
-- Eye color is also masked behind opaque sunglasses (legend names ending in
-  "sunglasses"): the caption still names it, but it is invisible in the image
-  (measured: ~20% accuracy, i.e. chance, on real val/test images), so neither
-  the classifier nor the generator can be judged on it.
+- Attributes absent from the caption are masked (target -1, see `captioned` in
+  utils/build_legend.py): glasses color when there are no glasses, hair color
+  for the plain bald head (hair == 0), eye color behind opaque sunglasses
+  (legend names ending in "sunglasses"; invisible in the image, measured ~20%
+  accuracy, i.e. chance, on real val/test images, so it is not captioned).
 
 Architecture: 4 stages of [conv3x3 - GroupNorm - SiLU] x 2 + max-pool
 (64 -> 32 -> 16 -> 8 -> 4 at 64px), adaptive pooling to a 4x4 map that is
@@ -35,7 +34,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.config import CFG
-from utils.build_legend import NEUTRAL, legend_name
+from utils.build_legend import captioned, legend_name
 
 ATTRIBUTES = ("hair", "hair_color", "face_color", "face_shape", "eye_color", "glasses", "glasses_color",
               "facial_hair")
@@ -50,22 +49,13 @@ def class_names(legend):
     return names
 
 
-def hides_eyes(legend, row):
-    """True if the glasses are opaque sunglasses (eye color not visible)."""
-    return legend_name(legend, "glasses", row["glasses"]).endswith("sunglasses")
-
-
 def make_targets(rows, legend, names):
     """Long tensor (N, len(ATTRIBUTES)) of class indices, -1 where the attribute is not in the caption."""
     index = {attr: {n: k for k, n in enumerate(names[attr])} for attr in ATTRIBUTES}
     targets = torch.full((len(rows), len(ATTRIBUTES)), -1, dtype=torch.long)
     for i, row in enumerate(rows):
         for a, attr in enumerate(ATTRIBUTES):
-            if attr == "glasses_color" and row["glasses"] == NEUTRAL["glasses"]:
-                continue
-            if attr == "hair_color" and row["hair"] == 0:
-                continue
-            if attr == "eye_color" and hides_eyes(legend, row):
+            if not captioned(legend, row, attr):
                 continue
             targets[i, a] = index[attr][legend_name(legend, attr, row[attr])]
     return targets

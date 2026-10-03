@@ -215,6 +215,27 @@ def legend_name(legend, attr, value):
     return legend[attr]["values"][str(value)]["name"]
 
 
+def hides_eyes(legend, row):
+    """True if the glasses are opaque sunglasses (eye color not visible)."""
+    return legend_name(legend, "glasses", row["glasses"]).endswith("sunglasses")
+
+
+def captioned(legend, row, attr, hair_mode=CFG.caption_hair):
+    """True if `attr` is named in the caption of `row` (mirrors caption_parts).
+
+    Not named: glasses color without glasses, hair color when the caption says
+    "a bald head", eye color behind opaque sunglasses (invisible in the image).
+    """
+    if attr == "glasses_color":
+        return row["glasses"] != NEUTRAL["glasses"]
+    if attr == "hair_color":
+        bald_group = legend["hair"]["values"][str(row["hair"])]["group"] == "bald"
+        return not (row["hair"] == 0 or (bald_group and hair_mode == "group"))
+    if attr == "eye_color":
+        return not hides_eyes(legend, row)
+    return True
+
+
 # Caption wording of the coarse hair groups (used when CFG.caption_hair == "group")
 HAIR_GROUP_WORDS = {"short": "short", "medium": "medium-length", "long": "long", "updo": "tied-up"}
 
@@ -229,6 +250,8 @@ def caption_parts(attrs, legend, hair_mode=CFG.caption_hair):
       shape, eye color, glasses (style + color) and facial hair. The fine
       eye/eyebrow attributes are left out: they are invisible at 32/64 px and
       their legend names are low-confidence.
+    - Attributes hidden in the image are not named either: hair color on the
+      plain bald head, eye color behind opaque sunglasses (see `captioned`).
     - hair_mode "style" uses the fine legend name of the 111 styles; some
       names are intentionally shared by visually identical styles (listed by
       `check`). "group" uses the coarse length group instead, a smaller and
@@ -260,10 +283,10 @@ def caption_parts(attrs, legend, hair_mode=CFG.caption_hair):
         hair,
         f"{legend_name(legend, 'face_color', attrs['face_color'])} skin",
         f"{legend_name(legend, 'face_shape', attrs['face_shape'])} face",
-        f"{legend_name(legend, 'eye_color', attrs['eye_color'])} eyes",
-        glasses,
-        facial_hair,
     ]
+    if not hides_eyes(legend, attrs):
+        parts.append(f"{legend_name(legend, 'eye_color', attrs['eye_color'])} eyes")
+    parts += [glasses, facial_hair]
     return parts
 
 
