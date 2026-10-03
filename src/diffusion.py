@@ -158,14 +158,19 @@ class GaussianDiffusion:
         sigma = extract(self.sqrt_one_minus_alphas_cumprod, t, x0.shape)
         return signal * x0 + sigma * noise
 
-    def training_loss(self, model, x0, **model_kwargs):
+    def training_loss(self, model, x0, t=None, noise=None, **model_kwargs):
         """Noise-prediction loss: MSE between the true and the predicted eps,
         at one random timestep per image.
 
+        t, noise: drawn here if not given; the validation loss passes fixed
+        ones so that its value is deterministic (see src/validation.py).
+
         Source: L_simple, eq. 14 and Algorithm 1 of [1]; training_losses with
         loss_type=MSE in [2]."""
-        t = self.sample_timesteps(x0.size(0), x0.device)
-        noise = torch.randn_like(x0)
+        if t is None:
+            t = self.sample_timesteps(x0.size(0), x0.device)
+        if noise is None:
+            noise = torch.randn_like(x0)
         x_t = self.q_sample(x0, t, noise)
         return F.mse_loss(model(x_t, t, **model_kwargs).float(), noise)
 

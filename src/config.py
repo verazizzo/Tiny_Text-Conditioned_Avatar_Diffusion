@@ -94,6 +94,7 @@ class Config:
     log_every: int = 100
     sample_every: int = 5_000
     ckpt_every: int = 1_000
+    val_every: int = 5_000             # validation loss on the val split (src/validation.py)
     n_preview_samples: int = 16        # images in the sample grids saved during training
     use_amp: bool = True               # fp16 mixed precision is enabled only on CUDA
 

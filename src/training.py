@@ -12,6 +12,10 @@
   interrupted run can be resumed exactly without mixing image resolutions.
 - The loss history is also mirrored to history.csv (step, loss) next to
   last.pt at every log, for the loss curves of the report.
+- Validation (src/validation.py): every CFG.val_every steps the EMA model is
+  evaluated on fixed val batches; the values go to val_history.csv and the
+  checkpoint, and the checkpoint with the lowest val loss is also saved as
+  best.pt (the one used by default by generate.py / evaluation.py).
 
 Provenance: standard training recipe, written by us. Where each choice comes
 from is noted in the docstrings ("Source:").
@@ -35,6 +39,7 @@ import csv
 from contextlib import contextmanager, nullcontext
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -45,6 +50,7 @@ import torch
 
 from src.config import CFG
 from src.diffusion import to_display
+from src.validation import ValTracker, make_val_batches, validation_loss
 
 
 class EMA:
@@ -125,8 +131,8 @@ def load_checkpoint(path, model, ema, optimizer, scaler):
     return ckpt["step"], ckpt.get("extra", {})
 
 
-def save_history(path, history):
-    """Rewrite the whole loss history (list of (step, loss)) as a CSV.
+def save_history(path, history, header=("step", "loss")):
+    """Rewrite a whole history (list of rows, columns `header`) as a CSV.
 
     Rewritten rather than appended: after a resume from an older checkpoint
     the history is truncated at that step, and appending would duplicate rows.
@@ -134,7 +140,7 @@ def save_history(path, history):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["step", "loss"])
+        writer.writerow(header)
         writer.writerows(history)
     os.replace(path + ".tmp", path)
 
@@ -209,7 +215,8 @@ def get_device():
 
 def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolution=CFG.resolution,
                resume=False, sample_every=CFG.sample_every, ckpt_every=CFG.ckpt_every,
-               log_every=CFG.log_every, prepare_batch=None, conditional=False, preview_cond=None):
+               log_every=CFG.log_every, prepare_batch=None, conditional=False, preview_cond=None,
+               val_loader=None, val_every=CFG.val_every):
     """Train `model` to predict the noise on the images of `loader`.
 
     prepare_batch: optional function applied to the images of every batch
@@ -218,6 +225,9 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     of every batch (ids, mask) are passed to it.
     preview_cond: (ids, mask) of the n_preview_samples fixed prompts used for
     the sample grids of a conditional model (sampled with CFG.guidance_scale).
+    val_loader: loader of the val split; if given, the validation loss of the
+    EMA model is computed every val_every steps (see src/validation.py), saved
+    to val_history.csv, and the best checkpoint is also saved as best.pt.
     Returns (ema, history) where history is the list of (step, mean loss)
     logged; it is saved in the checkpoint (restored on resume) and in
     checkpoints/<run>/<dataset>/<resolution>px/history.csv.
@@ -234,11 +244,14 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, CFG.dataset_name,
                              f"{resolution}px", "last.pt")
     history_path = os.path.join(os.path.dirname(ckpt_path), "history.csv")
-    step, history = 0, []
+    best_path = os.path.join(os.path.dirname(ckpt_path), "best.pt")
+    val_history_path = os.path.join(os.path.dirname(ckpt_path), "val_history.csv")
+    step, history, val = 0, [], ValTracker()
     load_path = ckpt_path
     if resume and os.path.exists(load_path):
         step, extra = load_checkpoint(load_path, model, ema, optimizer, scaler)
         history = list(extra.get("history", []))  # empty for checkpoints saved before history was stored
+        val.load_state(extra, step)
         ema.num_updates = step  # one EMA update per optimizer step
         print(f"Resumed {load_path} at step {step}")
     elif resume:
@@ -249,6 +262,8 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
           f"AMP {'on' if use_amp else 'off'}")
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
+    # Fixed val batches, built once (dedicated generator: the training RNG is untouched)
+    val_batches = make_val_batches(val_loader, diffusion, conditional) if val_loader is not None else None
 
     with keep_awake():
         running, start = [], time.perf_counter()
@@ -279,8 +294,22 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                 save_history(history_path, history)
                 print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
                 running, start = [], time.perf_counter()
-            if step % ckpt_every == 0 or step == steps:
-                save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra={"history": history})
+            # Validation before the checkpoint, so that last.pt contains it
+            is_best = False
+            if val_batches is not None and (step % val_every == 0 or step == steps):
+                val_start = time.perf_counter()
+                losses = validation_loss(ema.model, diffusion, val_batches, conditional, use_amp)
+                is_best = val.update(step, losses)
+                save_history(val_history_path, val.history, header=ValTracker.header)
+                gap = (f"  null {losses['val_loss_null']:.4f} (text gain "
+                       f"{losses['val_loss_null'] - losses['val_loss']:.4f})" if conditional else "")
+                print(f"  val loss {losses['val_loss']:.4f}{gap}{'  * best' if is_best else ''}")
+                start += time.perf_counter() - val_start  # keep validation out of the s/step timing
+            if step % ckpt_every == 0 or step == steps or is_best:
+                extra = {"history": history, **val.state()}
+                save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra=extra)
+                if is_best:
+                    shutil.copyfile(ckpt_path, best_path)
             if step % sample_every == 0 or step == steps:
                 # Fixed seed: the grids of different steps are directly comparable
                 preview_kwargs = {}
@@ -301,4 +330,6 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         memory_fn = getattr(torch.mps, "driver_allocated_memory", None)
         if memory_fn is not None:
             print(f"MPS driver memory: {memory_fn() / 2**20:.0f} MiB")
+    if val.best_step is not None:
+        print(f"Best val loss {val.best_val:.4f} at step {val.best_step} -> {best_path}")
     return ema, history

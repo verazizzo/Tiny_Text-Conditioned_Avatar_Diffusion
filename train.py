@@ -13,6 +13,10 @@ on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
     python train.py --steps 20000   # override CFG.train_steps
     python train.py --allow-cpu     # train even if no CUDA/MPS GPU is found (very slow)
 
+Validation: every CFG.val_every steps the EMA model is evaluated on the val
+split (src/validation.py) -> val_history.csv; the checkpoint with the lowest
+val loss is also saved as best.pt. Test and OOD are never used here.
+
 The machine is kept awake during training (see keep_awake in src/training.py);
 on a laptop keep it plugged in and do not close the lid.
 """
@@ -54,7 +58,8 @@ def main():
     diffusion = GaussianDiffusion()
     if args.uncond:
         model = UNet()
-        train_loop(model, diffusion, loaders["train"], run_name="uncond", steps=args.steps, resume=args.resume)
+        train_loop(model, diffusion, loaders["train"], run_name="uncond", steps=args.steps, resume=args.resume,
+                   val_loader=loaders["val"])
         return
 
     # Vocabulary size and max length come from the tokenizer built on the train split
@@ -65,7 +70,7 @@ def main():
     val = loaders["val"].dataset
     preview_captions = [val.dataset.rows[i]["caption"] for i in val.indices[:CFG.n_preview_samples]]
     train_loop(model, diffusion, loaders["train"], run_name="cond", steps=args.steps, resume=args.resume,
-               conditional=True, preview_cond=tokenizer(preview_captions))
+               conditional=True, preview_cond=tokenizer(preview_captions), val_loader=loaders["val"])
 
 
 if __name__ == "__main__":

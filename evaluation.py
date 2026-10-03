@@ -1,8 +1,9 @@
 """Evaluation of the trained models: image quality, diversity across seeds, cost.
 
-Compares the conditional model (checkpoints/cond/<dataset>/<res>px/last.pt) with the
-unconditional baseline (checkpoints/uncond/<dataset>/<res>px/last.pt) on the two test
-sets of the compositional split saved in cache/split.csv:
+Compares the conditional model (checkpoints/cond/<dataset>/<res>px/best.pt) with the
+unconditional baseline (checkpoints/uncond/<dataset>/<res>px/best.pt) on the two test
+sets of the compositional split saved in cache/split.csv (best.pt = lowest
+validation loss, see src/validation.py; last.pt if there is none):
 - ordinary test ("test"): attribute combinations also seen in training;
 - compositional OOD ("ood"): images with at least one held-out attribute pair
   (CFG.heldout_pairs), never seen together in training.
@@ -50,6 +51,11 @@ Metrics (mandatory ones of the brief, sec. 7):
    sampling time of the full T-step sampler (1 image and a batch, after a
    warm-up pass) and peak GPU memory allocated during sampling (CUDA only).
 
+Model choices are made on the val split, never here: the checkpoint (best.pt,
+chosen by val loss during training) and the guidance scale (default: the one
+chosen on val by tune_guidance.py for the same checkpoint, else
+CFG.guidance_scale). Test and OOD are only measured, once.
+
 Reproducibility: fixed seeds (sampling seed CFG.seed + batch index, random
 subsets). Generated images are cached as uint8 in cache/eval/ (name = run,
 checkpoint step, split, number of images, guidance), so the metrics can be
@@ -76,7 +82,7 @@ from torchmetrics.image.fid import FrechetInceptionDistance
 from torchmetrics.image.kid import KernelInceptionDistance
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
-from generate import CKPT_PATH, DEFAULT_PROMPT, load_model
+from generate import CKPT_PATH, DEFAULT_PROMPT, default_ckpt, load_model
 from src.config import CFG, set_seed
 from src.diffusion import GaussianDiffusion
 from src.training import get_device, save_grid
@@ -89,6 +95,28 @@ FIGURES_DIR = os.path.join(CFG.figures_dir, "eval", CFG.dataset_name)
 KID_SUBSETS = 50
 KID_SUBSET_SIZE = 100
 METRIC_BATCH = 200
+
+
+def val_guidance_path(resolution):
+    """Results of tune_guidance.py (guidance scale chosen on the val split)."""
+    return os.path.join(RESULTS_DIR, f"val_guidance_{CFG.dataset_name}_{resolution}px.json")
+
+
+def resolve_guidance(cli_value, resolution, ckpt_path, step):
+    """(guidance, source): the --guidance value, else the one chosen on val for
+    this checkpoint by tune_guidance.py, else CFG.guidance_scale."""
+    if cli_value is not None:
+        return cli_value, "cli"
+    path = val_guidance_path(resolution)
+    if os.path.exists(path):
+        with open(path) as f:
+            tuned = json.load(f)
+        same = (os.path.abspath(tuned["ckpt"]) == os.path.abspath(ckpt_path) and tuned["step"] == step)
+        if same:
+            return tuned["best_guidance"], "val"
+        print(f"Warning: {path} was computed for another checkpoint ({tuned['ckpt']}, step "
+              f"{tuned['step']}): run tune_guidance.py again. Using CFG.guidance_scale")
+    return CFG.guidance_scale, "config"
 
 
 # ---------------------------------------------------------------- data
@@ -287,9 +315,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ckpt", default=CKPT_PATH, help="conditional checkpoint")
     parser.add_argument("--uncond-ckpt", default=None,
-                        help="baseline (default checkpoints/uncond/<dataset>/<res>px/last.pt)")
+                        help="baseline (default checkpoints/uncond/<dataset>/<res>px/best.pt, else last.pt)")
     parser.add_argument("--skip-uncond", action="store_true", help="do not evaluate the baseline")
-    parser.add_argument("--guidance", type=float, default=CFG.guidance_scale, help="CFG weight w (1 = none)")
+    parser.add_argument("--guidance", type=float, default=None,
+                        help="CFG weight w (1 = none); default: chosen on val by tune_guidance.py, "
+                             "else CFG.guidance_scale")
     parser.add_argument("--n-samples", type=int, default=1000, help="max generated images per split")
     parser.add_argument("--batch", type=int, default=64,
                         help="sampling batch size (64 at 64px with guidance needs ~2 GB of GPU memory)")
@@ -304,13 +334,15 @@ def main():
     splits = load_split(rows)
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
     step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
+    args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step)
+    print(f"Guidance scale {args.guidance:g} ({guidance_source})")
     w = f"w{args.guidance:g}"
 
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
     real = {name: load_real_images(resolution, idx) for name, idx in eval_idx.items()}
     results = {
         "settings": {"resolution": resolution, "cond_ckpt": args.ckpt, "cond_step": step,
-                     "guidance": args.guidance, "n_samples": args.n_samples, "seeds": args.seeds,
+                     "guidance": args.guidance, "guidance_source": guidance_source, "n_samples": args.n_samples, "seeds": args.seeds,
                      "n_prompts_per_split": args.n_prompts, "kid_subsets": KID_SUBSETS,
                      "kid_subset_size": KID_SUBSET_SIZE, "heldout_pairs": CFG.heldout_pairs,
                      "split_sizes": {k: len(v) for k, v in splits.items()}},
@@ -361,7 +393,7 @@ def main():
     # Unconditional baseline: one set of samples, compared with both real sets
     # Explicit path, else dataset-specific path
     candidates = [args.uncond_ckpt] if args.uncond_ckpt else [
-        os.path.join(CFG.checkpoints_dir, "uncond", CFG.dataset_name, f"{resolution}px", "last.pt"),
+        default_ckpt("uncond", resolution),
         os.path.join(CFG.checkpoints_dir, "uncond", f"{resolution}px", "last.pt"),
         os.path.join(CFG.checkpoints_dir, "uncond", "last.pt")]
     uncond_path = next((p for p in candidates if os.path.exists(p)), candidates[0])

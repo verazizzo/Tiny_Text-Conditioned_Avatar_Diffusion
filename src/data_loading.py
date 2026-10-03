@@ -60,6 +60,9 @@ def split_dataset(dataset):
     - ood: every image with at least one held-out pair (never in training);
     - the other images are shuffled with a fixed seed and divided into
       train / val / test (CFG.val_frac, CFG.test_frac of them).
+    Roles: train fits the weights; val is used for every model choice
+    (validation loss and best.pt during training, guidance scale in
+    tune_guidance.py); test and ood are only measured once, in evaluation.py.
     The split is saved to the active dataset cache (image, split).
     """
     rows = dataset.rows

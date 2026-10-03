@@ -1,0 +1,125 @@
+"""Validation loss on the val split, used during training.
+
+Role of the validation split: every model choice is made on it (which
+checkpoint to keep, which guidance scale to use, see tune_guidance.py);
+the ordinary test and the compositional-OOD sets are only used once, at
+the end, for the numbers of the report (evaluation.py). The val images
+contain no held-out pair, so choosing on them does not tune the model
+towards the OOD combinations of the research question.
+
+What is measured: the same noise-prediction MSE as in training, on the
+EMA model (the one used for sampling), in eval mode (no dropout, no
+classifier-free prompt drop). The DDPM loss of one image depends a lot on
+the timestep drawn, so every val image gets ONE fixed timestep and ONE
+fixed noise, drawn once with a dedicated generator: the value is
+deterministic and the curves of different steps are paired comparisons.
+The timesteps are stratified (one per bin of width T / N, then shuffled),
+so all noise levels are covered evenly. The dedicated generator does not
+touch the global RNGs, so resuming a run stays exact.
+
+For the conditional model the loss is also computed with the null prompt:
+    val_loss_null - val_loss
+is how much the caption reduces the denoising error, i.e. how much
+information the text actually carries into the U-Net (0 = text ignored).
+
+Caveats: the DDPM loss is only a weak proxy of sample quality, but a rising
+val loss while the train loss keeps falling is a reliable sign of
+overfitting (50k steps of batch 64 on ~7.5k images are ~420 epochs). It is
+therefore used to select the checkpoint (best.pt), while the guidance scale
+is chosen with KID on real samples (tune_guidance.py).
+"""
+
+from contextlib import nullcontext
+
+import torch
+
+from src.config import CFG
+
+
+def make_val_batches(loader, diffusion, conditional, seed=CFG.seed):
+    """Fixed validation batches: list of (images, t, noise, ids, mask) on the CPU.
+
+    The captions are the canonical ones (val captions are never shuffled);
+    ids/mask are None for the unconditional model.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    n = len(loader.dataset)
+    # Stratified timesteps: t_i in [i * T / n, (i + 1) * T / n), then shuffled
+    t_all = ((torch.arange(n) + torch.rand(n, generator=generator)) * diffusion.T / n).long()
+    t_all = t_all.clamp(max=diffusion.T - 1)[torch.randperm(n, generator=generator)]
+
+    batches, start = [], 0
+    for images, _, ids, mask, _ in loader:
+        k = len(images)
+        noise = torch.randn(images.shape, generator=generator)
+        batches.append((images, t_all[start:start + k], noise,
+                        ids if conditional else None, mask if conditional else None))
+        start += k
+    return batches
+
+
+@torch.no_grad()
+def validation_loss(model, diffusion, batches, conditional, use_amp=False):
+    """Mean noise-prediction MSE on the fixed val batches.
+
+    Returns {"val_loss": ...} and, for the conditional model, also
+    "val_loss_null" (same images, t and noise, null prompt).
+    """
+    device = next(model.parameters()).device
+    was_training = model.training
+    model.eval()
+    amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
+    totals, count = {"val_loss": 0.0, "val_loss_null": 0.0}, 0
+    for images, t, noise, ids, mask in batches:
+        x0, t, noise = images.to(device), t.to(device), noise.to(device)
+        with amp_context:
+            if conditional:
+                ids, mask = ids.to(device), mask.to(device)
+                null_ids, null_mask = model.null_prompt(*ids.shape, device)
+                totals["val_loss"] += diffusion.training_loss(model, x0, t, noise, ids=ids, mask=mask).item() * len(x0)
+                totals["val_loss_null"] += diffusion.training_loss(model, x0, t, noise, ids=null_ids,
+                                                                   mask=null_mask).item() * len(x0)
+            else:
+                totals["val_loss"] += diffusion.training_loss(model, x0, t, noise).item() * len(x0)
+        count += len(x0)
+    model.train(was_training)
+    result = {"val_loss": totals["val_loss"] / count}
+    if conditional:
+        result["val_loss_null"] = totals["val_loss_null"] / count
+    return result
+
+
+class ValTracker:
+    """History of the validation losses and best value seen, for checkpoint selection.
+
+    history: list of (step, val_loss, val_loss_null) (val_loss_null is None for
+    the unconditional model). Saved in the checkpoint (state / load_state),
+    so a resumed run keeps its curve and does not overwrite an older,
+    better best.pt.
+    """
+
+    header = ("step", "val_loss", "val_loss_null")
+
+    def __init__(self):
+        self.history, self.best_val, self.best_step = [], float("inf"), None
+
+    def update(self, step, losses):
+        """Record the losses of `step`; True if val_loss is the best so far."""
+        self.history.append((step, losses["val_loss"], losses.get("val_loss_null")))
+        if losses["val_loss"] < self.best_val:
+            self.best_val, self.best_step = losses["val_loss"], step
+            return True
+        return False
+
+    def state(self):
+        return {"val_history": self.history, "best_val": self.best_val, "best_step": self.best_step}
+
+    def load_state(self, extra, step):
+        """Restore from the `extra` dict of a checkpoint saved at `step`.
+
+        Entries after `step` are dropped (they belong to a run that was not
+        saved); checkpoints saved before validation existed restore nothing.
+        """
+        self.history = [tuple(r) for r in extra.get("val_history", []) if r[0] <= step]
+        self.best_val = extra.get("best_val", float("inf"))
+        self.best_step = extra.get("best_step")

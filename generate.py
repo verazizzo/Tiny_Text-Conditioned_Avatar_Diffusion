@@ -1,6 +1,7 @@
 """Generate avatars from a free-text prompt with the trained conditional model.
 
-Loads the EMA weights of checkpoints/cond/<dataset>/<resolution>px/last.pt and
+Loads the EMA weights of checkpoints/cond/<dataset>/<resolution>px/best.pt (the
+checkpoint with the lowest validation loss; last.pt if there is no best.pt) and
 the vocabulary built on that dataset's train split, tokenizes the prompt and
 runs the reverse diffusion loop of src/diffusion.py with classifier-free guidance.
 
@@ -33,8 +34,16 @@ from src.tokenizer import WordTokenizer, split_words
 from src.training import get_device, save_grid
 from src.unet import TextConditionedUNet, UNet
 
-CKPT_PATH = os.path.join(CFG.checkpoints_dir, "cond", CFG.dataset_name,
-                         f"{CFG.resolution}px", "last.pt")
+
+
+def default_ckpt(run, resolution=CFG.resolution):
+    """best.pt of `run` (lowest val loss, see src/validation.py) if it exists, else last.pt."""
+    folder = os.path.join(CFG.checkpoints_dir, run, CFG.dataset_name, f"{resolution}px")
+    best = os.path.join(folder, "best.pt")
+    return best if os.path.exists(best) else os.path.join(folder, "last.pt")
+
+
+CKPT_PATH = default_ckpt("cond")
 DEFAULT_PROMPT = ("a cartoon avatar with short red hair, pale skin, round face, green eyes, "
                   "no glasses, no facial hair")
 
