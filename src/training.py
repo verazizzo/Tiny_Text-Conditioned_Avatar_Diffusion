@@ -8,8 +8,11 @@
     memory and speeds up training on the T4. MPS runs in full precision. The
     loss is computed in fp32.
 - Checkpoints (checkpoints/<run>/<dataset>/<resolution>px/last.pt) hold model, EMA,
-  optimizer, scaler, step, every RNG state and the loss history, so an
-  interrupted run can be resumed exactly without mixing image resolutions.
+  optimizer, scaler, step, the global RNG states (python, numpy, torch, cuda)
+  and the loss/val history, so an interrupted run continues from the same
+  weights without mixing image resolutions. The resume is deterministic but
+  not identical to an uninterrupted run: it starts a new epoch, and the
+  caption-shuffle RNG of the dataset is not saved.
 - The loss history is also mirrored to history.csv (step, loss) next to
   last.pt at every log, for the loss curves of the report.
 - Validation (src/validation.py): every CFG.val_every steps the EMA model is
@@ -167,7 +170,11 @@ def save_grid(images, path, titles=None, ncols=8):
 
 
 def infinite(loader):
-    """Iterate over the DataLoader forever (a new shuffle at every epoch)."""
+    """Iterate over the DataLoader forever (a new shuffle at every epoch).
+
+    The position inside an epoch is not checkpointed: after a resume the
+    iteration starts from a fresh epoch.
+    """
     while True:
         yield from loader
 
