@@ -291,7 +291,8 @@ def main():
     parser.add_argument("--skip-uncond", action="store_true", help="do not evaluate the baseline")
     parser.add_argument("--guidance", type=float, default=CFG.guidance_scale, help="CFG weight w (1 = none)")
     parser.add_argument("--n-samples", type=int, default=1000, help="max generated images per split")
-    parser.add_argument("--batch", type=int, default=250, help="sampling batch size")
+    parser.add_argument("--batch", type=int, default=64,
+                        help="sampling batch size (64 at 64px with guidance needs ~2 GB of GPU memory)")
     parser.add_argument("--n-prompts", type=int, default=4, help="diversity prompts per split (test, ood)")
     parser.add_argument("--seeds", type=int, default=8, help="seeds per diversity prompt")
     parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
