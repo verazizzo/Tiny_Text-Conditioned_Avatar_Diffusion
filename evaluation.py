@@ -180,11 +180,13 @@ def quality(gen, real, device):
     """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
     n = min(len(gen), len(real))
     gen, real = gen[:n], real[:n]
-    fid = FrechetInceptionDistance(feature=2048).to(device)
-    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, n)).to(device)
+    # MPS non supporta float64 (usato internamente da FID/KID per covarianza e kernel)
+    metric_device = torch.device("cpu") if device.type == "mps" else device
+    fid = FrechetInceptionDistance(feature=2048).to(metric_device)
+    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, n)).to(metric_device)
     for metric in (fid, kid):
-        update(metric, real, True, device)
-        update(metric, gen, False, device)
+        update(metric, real, True, metric_device)
+        update(metric, gen, False, metric_device)
     kid_mean, kid_std = kid.compute()
     return {"n": n, "fid": fid.compute().item(), "kid": kid_mean.item(), "kid_std": kid_std.item()}
 
