@@ -90,9 +90,11 @@ class Config:
     weight_decay: float = 0.0
     grad_clip: float = 1.0             # max gradient norm
     ema_decay: float = 0.999           # EMA of the weights, used for sampling
-    train_steps: int = 50_000
+    train_steps: int = 120_000         # hard cap; early stopping may end sooner
+    early_stop_min_delta: float = 0.015
+    early_stop_patience: int = 3
     log_every: int = 100
-    sample_every: int = 5_000
+    sample_every: int = 2_000
     ckpt_every: int = 1_000
     val_every: int = 5_000             # validation loss on the val split (src/validation.py)
     n_preview_samples: int = 16        # images in the sample grids saved during training

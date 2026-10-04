@@ -19,6 +19,9 @@
   evaluated on fixed val batches; the values go to val_history.csv and the
   checkpoint, and the checkpoint with the lowest val loss is also saved as
   best.pt (the one used by default by generate.py / evaluation.py).
+- Early stopping: the loop ends when ValTracker.should_stop() (no relative
+  val-loss improvement of CFG.early_stop_min_delta for CFG.early_stop_patience
+  validations in a row); `steps` (CFG.train_steps) is only a cap.
 
 Provenance: standard training recipe, written by us. Where each choice comes
 from is noted in the docstrings ("Source:").
@@ -261,6 +264,9 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         val.load_state(extra, step)
         ema.num_updates = step  # one EMA update per optimizer step
         print(f"Resumed {load_path} at step {step}")
+        if val.should_stop():
+            print("  this run had already early-stopped: it stops again at the next validation "
+                  f"unless the val loss improves by {CFG.early_stop_min_delta:.0%}")
     elif resume:
         print(f"No checkpoint in {ckpt_path}, starting from scratch")
 
@@ -302,22 +308,24 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                 print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
                 running, start = [], time.perf_counter()
             # Validation before the checkpoint, so that last.pt contains it
-            is_best = False
+            is_best, stop = False, False
             if val_batches is not None and (step % val_every == 0 or step == steps):
                 val_start = time.perf_counter()
                 losses = validation_loss(ema.model, diffusion, val_batches, conditional, use_amp)
                 is_best = val.update(step, losses)
+                stop = val.should_stop()
                 save_history(val_history_path, val.history, header=ValTracker.header)
                 gap = (f"  null {losses['val_loss_null']:.4f} (text gain "
                        f"{losses['val_loss_null'] - losses['val_loss']:.4f})" if conditional else "")
-                print(f"  val loss {losses['val_loss']:.4f}{gap}{'  * best' if is_best else ''}")
+                print(f"  val loss {losses['val_loss']:.4f}{gap}{'  * best' if is_best else ''}"
+                      f"  (no {CFG.early_stop_min_delta:.0%} gain: {val.stale}/{CFG.early_stop_patience})")
                 start += time.perf_counter() - val_start  # keep validation out of the s/step timing
-            if step % ckpt_every == 0 or step == steps or is_best:
+            if step % ckpt_every == 0 or step == steps or is_best or stop:
                 extra = {"history": history, **val.state()}
                 save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra=extra)
                 if is_best:
                     shutil.copyfile(ckpt_path, best_path)
-            if step % sample_every == 0 or step == steps:
+            if step % sample_every == 0 or step == steps or stop:
                 # Fixed seed: the grids of different steps are directly comparable
                 preview_kwargs = {}
                 if conditional:
@@ -330,6 +338,12 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                 save_grid(samples.cpu(), path)
                 print(f"  {CFG.n_preview_samples} EMA samples in {seconds:.1f}s -> {path}")
                 start += seconds  # keep sampling out of the s/step timing
+            if stop:
+                print(f"Early stopping at step {step}: {CFG.early_stop_patience} validations without a "
+                      f"{CFG.early_stop_min_delta:.0%} improvement over step {val.history[-1 - val.stale][0]}")
+                break
+        else:
+            print(f"Reached the step cap {steps}")
 
     if device.type == "cuda":
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")

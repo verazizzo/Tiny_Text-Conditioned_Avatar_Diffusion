@@ -10,12 +10,14 @@ on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
     python train.py                 # conditional model, from scratch
     python train.py --uncond        # unconditional baseline
     python train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
-    python train.py --steps 20000   # override CFG.train_steps
+    python train.py --steps 20000   # override the step cap CFG.train_steps
     python train.py --allow-cpu     # train even if no CUDA/MPS GPU is found (very slow)
 
 Validation: every CFG.val_every steps the EMA model is evaluated on the val
 split (src/validation.py) -> val_history.csv; the checkpoint with the lowest
 val loss is also saved as best.pt. Test and OOD are never used here.
+Training stops early when the val loss stops improving by CFG.early_stop_min_delta
+for CFG.early_stop_patience validations in a row (same rule for cond and uncond).
 
 The machine is kept awake during training (see keep_awake in src/training.py);
 on a laptop keep it plugged in and do not close the lid.
@@ -38,7 +40,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--uncond", action="store_true", help="train the unconditional baseline")
     parser.add_argument("--resume", action="store_true", help="resume from the last checkpoint")
-    parser.add_argument("--steps", type=int, default=CFG.train_steps, help="total optimizer steps")
+    parser.add_argument("--steps", type=int, default=CFG.train_steps, help="max total optimizer steps (early stopping may end sooner)")
     parser.add_argument("--allow-cpu", action="store_true", help="train on the CPU if no GPU is available")
     args = parser.parse_args()
 
