@@ -306,8 +306,13 @@ def make_caption(attrs, legend, hair_mode=CFG.caption_hair, rng=None):
     return "a cartoon avatar with " + ", ".join(parts)
 
 
-def check_legend(n_samples=5):
-    """Every attribute value in the dataset must have a non-empty name."""
+def check_legend(n_samples=5, verbose=False):
+    """Every attribute value in the dataset must have a non-empty name.
+
+    Raise ValueError if an attribute is missing, its n_variants does not match
+    the dataset, or a value has no name. With verbose, also print the shared
+    names and a few sample captions.
+    """
     rows, n_variants = load_index()
     legend = load_legend()
 
@@ -323,18 +328,22 @@ def check_legend(n_samples=5):
             name = entry.get("values", {}).get(str(value), {}).get("name", "")
             if not name.strip():
                 errors.append(f"{attr}={value}: no name")
+    if errors:
+        raise ValueError(f"invalid legend {CFG.legend_path}:\n" + "\n".join(errors))
+    if not verbose:
+        return
+
     for attr, entry in legend.items():
         names = Counter(v["name"] for v in entry["values"].values())
         dup = [n for n, c in names.items() if c > 1]
-        #if dup:
-            #print(f"note: {attr} has shared names {dup}")
-
-    #print("\n".join(errors) if errors else "legend OK: all values named")
-    #rng = random.Random(CFG.seed)
-    #for r in rng.sample(rows, n_samples):
-        #desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
-        #print(f"{r['image']}: {desc}")
-        #print(f"  caption: {make_caption(r, legend)}")
+        if dup:
+            print(f"note: {attr} has shared names {dup}")
+    print("legend OK: all values named")
+    rng = random.Random(CFG.seed)
+    for r in rng.sample(rows, n_samples):
+        desc = ", ".join(f"{a}={legend[a]['values'][str(r[a])]['name']}" for a in sorted(n_variants))
+        print(f"{r['image']}: {desc}")
+        print(f"  caption: {make_caption(r, legend)}")
 
 
 def build_captions():
@@ -382,4 +391,4 @@ if __name__ == "__main__":
     elif args.command == "captions":
         build_captions()
     else:
-        check_legend()
+        check_legend(verbose=True)
