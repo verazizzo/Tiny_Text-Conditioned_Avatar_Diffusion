@@ -360,7 +360,28 @@ def markdown_report(r):
             mem = "n/a" if b["peak_memory_mib"] is None else f"{b['peak_memory_mib']:.0f}"
             lines.append(f"| {run} | {c['parameters']:,} | {c['checkpoint_mib']:.1f} | {b['n']} | "
                          f"{b['seconds']:.1f} | {b['seconds_per_image']:.3f} | {mem} |")
+
+    trained = {run: c["training"] for run, c in r["cost"]["models"].items() if c.get("training")}
+    if trained:
+        lines += ["", "### Training cost (training_cost.json of each run, src/training.py)", "",
+                  "| model | device | steps (timed) | training h | wall-clock h | steps/s | images/s | "
+                  "peak memory allocated / reserved (MiB) |", "|---|---|---|---|---|---|---|---|"]
+        fmt = lambda v, spec: "n/a" if v is None else format(v, spec)
+        for run, t in trained.items():
+            lines.append(f"| {run} | {t['device_name'] or t['device']} | {t['step']} ({t['steps_timed']}) | "
+                         f"{t['train_seconds'] / 3600:.2f} | {t['wall_seconds'] / 3600:.2f} | "
+                         f"{fmt(t['steps_per_second'], '.2f')} | {fmt(t['images_per_second'], '.0f')} | "
+                         f"{fmt(t['peak_memory_allocated_mib'], '.0f')} / {fmt(t['peak_memory_reserved_mib'], '.0f')} |")
     return "\n".join(lines)
+
+
+def load_training_cost(ckpt_path):
+    """training_cost.json written by src/training.py next to the checkpoint, or None."""
+    path = os.path.join(os.path.dirname(ckpt_path), "training_cost.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f)
 
 
 # ---------------------------------------------------------------- main
@@ -497,6 +518,7 @@ def main():
         "text_encoder_parameters": model.text_encoder.count_parameters(),
         "unet_parameters": model.unet.count_parameters(),
         "checkpoint_mib": os.path.getsize(args.ckpt) / 2 ** 20,
+        "training": load_training_cost(args.ckpt),
         "sampling": [benchmark(model, diffusion, resolution, device, n, tokenizer, args.guidance)
                      for n in (1, args.batch)]}
 
@@ -531,6 +553,7 @@ def main():
             results["cost"]["models"]["uncond"] = {
                 "parameters": u_model.count_parameters(),
                 "checkpoint_mib": os.path.getsize(uncond_path) / 2 ** 20,
+                "training": load_training_cost(uncond_path),
                 "sampling": [benchmark(u_model, u_diffusion, resolution, device, n) for n in (1, args.batch)]}
 
     os.makedirs(RESULTS_DIR, exist_ok=True)

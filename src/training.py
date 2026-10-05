@@ -15,6 +15,14 @@
   caption-shuffle RNG of the dataset is not saved.
 - The loss history is also mirrored to history.csv (step, loss) next to
   last.pt at every log, for the loss curves of the report.
+- Cost (for the cost table of the report): training_cost.json next to last.pt
+  (written at every checkpoint and at the end, also stored in the checkpoint so
+  it accumulates across resumes): training time of the steps only (no
+  validation, sampling, checkpoints), wall-clock time, steps/s, images/s and
+  the peak GPU memory (allocated and reserved, CUDA only). A resume restores
+  the totals of the checkpoint, so steps trained after it and then lost are
+  not counted; steps_timed is lower than step for checkpoints saved before
+  the cost was recorded.
 - Validation (src/validation.py): every CFG.val_every steps the EMA model is
   evaluated on fixed val batches; the values go to val_history.csv and the
   checkpoint, and the checkpoint with the lowest val loss is also saved as
@@ -42,6 +50,7 @@ References:
 
 import copy
 import csv
+import json
 from contextlib import contextmanager, nullcontext
 import os
 import random
@@ -151,6 +160,43 @@ def save_history(path, history, header=("step", "loss")):
     os.replace(path + ".tmp", path)
 
 
+def peak_memory_mib(device):
+    """(allocated, reserved) peak memory in MiB since the last reset: allocated = tensors,
+    reserved = held by the caching allocator (closer to nvidia-smi). CUDA only, else (None, None)."""
+    if device.type != "cuda":
+        return None, None
+    return torch.cuda.max_memory_allocated() / 2 ** 20, torch.cuda.max_memory_reserved() / 2 ** 20
+
+
+def training_cost(cost, session, device, step, batch_size):
+    """Totals over all the sessions of a run: `cost` = totals saved in the checkpoint
+    at the start of this session, `session` = what this session added since then."""
+    allocated, reserved = peak_memory_mib(device)
+    peaks = [(cost.get("peak_memory_allocated_mib"), allocated), (cost.get("peak_memory_reserved_mib"), reserved)]
+    allocated, reserved = (max(v for v in pair if v is not None) if any(v is not None for v in pair) else None
+                           for pair in peaks)
+    train_seconds = cost.get("train_seconds", 0.0) + session["train_seconds"]
+    steps_timed = cost.get("steps_timed", 0) + session["steps"]
+    return {
+        "step": step, "steps_timed": steps_timed,
+        "train_seconds": train_seconds,
+        "wall_seconds": cost.get("wall_seconds", 0.0) + time.perf_counter() - session["wall_start"],
+        "steps_per_second": steps_timed / train_seconds if train_seconds else None,
+        "images_per_second": steps_timed * batch_size / train_seconds if train_seconds else None,
+        "peak_memory_allocated_mib": allocated, "peak_memory_reserved_mib": reserved,
+        "sessions": cost.get("sessions", 0) + 1,
+        "device": str(device), "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+        "batch_size": batch_size, "amp": CFG.use_amp and device.type == "cuda",
+    }
+
+
+def save_cost(path, cost):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(cost, f, indent=2)
+    os.replace(path + ".tmp", path)
+
+
 def save_grid(images, path, titles=None, ncols=8):
     """Save a grid of images (N, 3, H, W) in CFG.normalize_range to a PNG."""
     import matplotlib
@@ -256,12 +302,21 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     history_path = os.path.join(os.path.dirname(ckpt_path), "history.csv")
     best_path = os.path.join(os.path.dirname(ckpt_path), "best.pt")
     val_history_path = os.path.join(os.path.dirname(ckpt_path), "val_history.csv")
-    step, history, val = 0, [], ValTracker()
+    cost_path = os.path.join(os.path.dirname(ckpt_path), "training_cost.json")
+    step, history, val, cost = 0, [], ValTracker(), {}
     load_path = ckpt_path
     if resume and os.path.exists(load_path):
         step, extra = load_checkpoint(load_path, model, ema, optimizer, scaler)
         history = list(extra.get("history", []))  # empty for checkpoints saved before history was stored
         val.load_state(extra, step)
+        cost = extra.get("cost", {})  # empty for checkpoints saved before the cost was stored
+        if os.path.exists(cost_path):
+            # Written at the end of the previous session: if it is at the same step it also
+            # counts the time spent after the last checkpoint (final validation/sampling)
+            with open(cost_path) as f:
+                saved = json.load(f)
+            if saved.get("step") == step:
+                cost = saved
         ema.num_updates = step  # one EMA update per optimizer step
         print(f"Resumed {load_path} at step {step}")
         if val.should_stop():
@@ -278,10 +333,14 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     # Fixed val batches, built once (dedicated generator: the training RNG is untouched)
     val_batches = make_val_batches(val_loader, diffusion, conditional) if val_loader is not None else None
 
+    # Cost of this session: train_seconds counts only the training steps (data loading,
+    # forward, backward, optimizer, EMA), not validation, preview sampling or checkpoints
+    session = {"train_seconds": 0.0, "steps": 0, "wall_start": time.perf_counter()}
     with keep_awake():
         running, start = [], time.perf_counter()
         batches = infinite(loader)
         while step < steps:
+            step_start = time.perf_counter()
             images, _, ids, mask, _ = next(batches)
             images = images.to(device)
             if prepare_batch is not None:
@@ -299,7 +358,9 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
             scaler.update()
             ema.update(model)
             step += 1
-            running.append(loss.item())
+            running.append(loss.item())  # .item() synchronizes CUDA: the step time below is complete
+            session["train_seconds"] += time.perf_counter() - step_start
+            session["steps"] += 1
 
             if step % log_every == 0 or step == steps:
                 mean = sum(running) / len(running)
@@ -321,8 +382,10 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                       f"  (no {CFG.early_stop_min_delta:.0%} gain: {val.stale}/{CFG.early_stop_patience})")
                 start += time.perf_counter() - val_start  # keep validation out of the s/step timing
             if step % ckpt_every == 0 or step == steps or is_best or stop:
-                extra = {"history": history, **val.state()}
+                run_cost = training_cost(cost, session, device, step, loader.batch_size)
+                extra = {"history": history, **val.state(), "cost": run_cost}
                 save_checkpoint(ckpt_path, model, ema, optimizer, scaler, step, extra=extra)
+                save_cost(cost_path, run_cost)
                 if is_best:
                     shutil.copyfile(ckpt_path, best_path)
             if step % sample_every == 0 or step == steps or stop:
@@ -345,12 +408,18 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         else:
             print(f"Reached the step cap {steps}")
 
+    run_cost = training_cost(cost, session, device, step, loader.batch_size)
+    save_cost(cost_path, run_cost)
     if device.type == "cuda":
-        print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
+        print(f"Peak GPU memory: {run_cost['peak_memory_allocated_mib']:.0f} MiB allocated, "
+              f"{run_cost['peak_memory_reserved_mib']:.0f} MiB reserved")
     elif device.type == "mps":
         memory_fn = getattr(torch.mps, "driver_allocated_memory", None)
         if memory_fn is not None:
             print(f"MPS driver memory: {memory_fn() / 2**20:.0f} MiB")
+    if run_cost["steps_per_second"] is not None:
+        print(f"Training time {run_cost['train_seconds'] / 3600:.2f} h ({run_cost['steps_per_second']:.2f} steps/s), "
+              f"wall clock {run_cost['wall_seconds'] / 3600:.2f} h -> {cost_path}")
     if val.best_step is not None:
         print(f"Best val loss {val.best_val:.4f} at step {val.best_step} -> {best_path}")
     return ema, history
