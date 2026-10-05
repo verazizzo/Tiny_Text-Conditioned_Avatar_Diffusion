@@ -8,7 +8,7 @@ runs the reverse diffusion loop of src/diffusion.py with classifier-free guidanc
 Run from the project root:
     py generate.py "a cartoon avatar with short red hair, pale skin, round face, green eyes, no glasses, no facial hair"
     py generate.py "<prompt>" --seed 42 --n 4 --guidance 5
-    py generate.py "<prompt>" --ckpt checkpoints/cond/last.pt      # another checkpoint
+    py generate.py "<prompt>" --ckpt checkpoints/cond/10k/64px/last.pt   # another checkpoint
     py generate.py --gui                                            # Gradio web demo
 
 Prompts: the model was trained on complete captions with a fixed template,

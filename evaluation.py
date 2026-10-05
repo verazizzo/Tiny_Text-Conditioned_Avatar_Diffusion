@@ -239,7 +239,7 @@ def quality(gen, real, device):
     """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
     assert len(gen) == len(real), f"quality() needs sets of equal size, got {len(gen)} and {len(real)}"
     n = len(gen)
-    # MPS non supporta float64 (usato internamente da FID/KID per covarianza e kernel)
+    # MPS does not support float64 (used internally by FID/KID for the covariance and the kernel)
     metric_device = torch.device("cpu") if device.type == "mps" else device
     fid = FrechetInceptionDistance(feature=2048).to(metric_device)
     kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, n)).to(metric_device)

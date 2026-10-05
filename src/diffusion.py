@@ -13,10 +13,12 @@ compose and we can jump to any step in closed form, without a loop over t:
     x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * eps,   eps ~ N(0, I)
 
 sqrt(alpha_bar_t) is how much of the image survives ("signal"), and
-sqrt(1 - alpha_bar_t) how much noise there is. Since x_0 is in [-1, 1] and the
-two coefficients satisfy signal^2 + noise^2 = 1, the variance of x_t stays
-~1 at every t, and x_T is (almost) pure N(0, I) noise: the starting point
-of the reverse (sampling) process.
+sqrt(1 - alpha_bar_t) how much noise there is (signal^2 + noise^2 = 1:
+"variance preserving"). Var(x_t) = alpha_bar_t * Var(x_0) + (1 - alpha_bar_t)
+is ~1 at every t only if Var(x_0) ~ 1; our avatars, mostly white background,
+have a much lower pixel variance, so Var(x_t) grows towards 1 along the chain.
+What holds in any case is that alpha_bar_T ~ 0, so x_T tends to pure N(0, I)
+noise whatever x_0 is: the starting point of the reverse (sampling) process.
 
 Training uses exactly this: pick a random t, build x_t with q_sample, ask the
 U-Net to predict eps, and minimize ||eps - eps_theta(x_t, t)||^2 (the
@@ -43,7 +45,7 @@ Hyperparameters (src/config.py):
 - Cosine schedule (Nichol & Dhariwal 2021) instead of the linear one of Ho et
   al.: on small images (32/64 px) the linear schedule destroys the image too
   early. Its signal coefficient drops below 0.1 at t = 673, so the last
-  third of the steps is spent on inputs that are almost pure noise (cosine:schedule
+  third of the steps is spent on inputs that are almost pure noise (cosine schedule:
   t = 935). Our avatars (flat colors on a white background) are especially
   easy to wipe out. The cosine schedule defines alpha_bar_t directly, so
   that the signal decreases smoothly over all of [0, T]

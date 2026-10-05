@@ -24,7 +24,8 @@ information the text actually carries into the U-Net (0 = text ignored).
 
 Caveats: the DDPM loss is only a weak proxy of sample quality, but a rising
 val loss while the train loss keeps falling is a reliable sign of
-overfitting (50k steps of batch 64 on ~7.5k images are ~420 epochs). It is
+overfitting (the CFG.train_steps cap, 120k steps of batch 64 on ~7.5k images,
+is ~1000 epochs). It is
 therefore used to select the checkpoint (best.pt), while the guidance scale
 is chosen with KID on real samples (tune_guidance.py).
 
