@@ -27,6 +27,12 @@ val loss while the train loss keeps falling is a reliable sign of
 overfitting (50k steps of batch 64 on ~7.5k images are ~420 epochs). It is
 therefore used to select the checkpoint (best.pt), while the guidance scale
 is chosen with KID on real samples (tune_guidance.py).
+
+Early stopping: training ends when CFG.early_stop_patience validations in a
+row bring no relative improvement of at least CFG.early_stop_min_delta over
+the last improvement (ValTracker.should_stop); CFG.train_steps is only a cap.
+The threshold trades GPU time for the residual gain (see config.py); a lower
+val loss is a proxy, not a guarantee, of better samples.
 """
 
 from contextlib import nullcontext
@@ -102,14 +108,35 @@ class ValTracker:
 
     def __init__(self):
         self.history, self.best_val, self.best_step = [], float("inf"), None
+        self.ref_val, self.stale = None, 0
+
+    def _track_plateau(self, val_loss):
+        """Early-stopping state: ref_val is the loss of the last validation that
+        was at least CFG.early_stop_min_delta (relative) below the previous
+        reference, stale the number of validations since then. The reference
+        is not the previous validation, so small drops that add up to
+        min_delta still count as an improvement."""
+        if self.ref_val is None or val_loss < self.ref_val * (1 - CFG.early_stop_min_delta):
+            self.ref_val, self.stale = val_loss, 0
+        else:
+            self.stale += 1
 
     def update(self, step, losses):
-        """Record the losses of `step`; True if val_loss is the best so far."""
+        """Record the losses of `step`; True if val_loss is the best so far.
+
+        best.pt follows the lowest val loss by any amount; only the early
+        stopping uses the min_delta threshold.
+        """
         self.history.append((step, losses["val_loss"], losses.get("val_loss_null")))
+        self._track_plateau(losses["val_loss"])
         if losses["val_loss"] < self.best_val:
             self.best_val, self.best_step = losses["val_loss"], step
             return True
         return False
+
+    def should_stop(self):
+        """True after CFG.early_stop_patience validations without an improvement of min_delta."""
+        return self.stale >= CFG.early_stop_patience
 
     def state(self):
         return {"val_history": self.history, "best_val": self.best_val, "best_step": self.best_step}
@@ -123,3 +150,8 @@ class ValTracker:
         self.history = [tuple(r) for r in extra.get("val_history", []) if r[0] <= step]
         self.best_val = extra.get("best_val", float("inf"))
         self.best_step = extra.get("best_step")
+        # The early-stopping state is replayed from the history, so it is not
+        # stored in the checkpoint and older checkpoints resume correctly too
+        self.ref_val, self.stale = None, 0
+        for _, val_loss, _ in self.history:
+            self._track_plateau(val_loss)
