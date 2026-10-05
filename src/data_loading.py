@@ -84,12 +84,14 @@ def split_dataset(dataset):
     val, test, train = rest[:n_val], rest[n_val:n_val + n_test], rest[n_val + n_test:]
 
     # Checks: no held-out pair in training, but each single value of the
-    # pairs is still seen in training (otherwise the test is not compositional)
+    # pairs is still seen in training AND named in its caption (an attribute
+    # hidden in the image is not captioned, so the model never reads it):
+    # otherwise the test is not compositional
     assert not any(has_heldout_pair(rows[i], legend) for i in train)
     for pair in CFG.heldout_pairs:
         for attr, value in pair:
-            if not any(rows[i][attr] == value for i in train):
-                raise ValueError(f"{attr}={value} never appears in training")
+            if not any(has_pair(rows[i], [(attr, value)], legend) for i in train):
+                raise ValueError(f"{attr}={value} never appears captioned in training")
 
     # Caption-order augmentation on the training images only
     if CFG.shuffle_caption_parts:

@@ -22,6 +22,14 @@ Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
      real and generated features. With fewer images (~1000) than features
      (2048) the covariance estimate is rank-deficient and FID is biased upwards,
      the more the smaller n: FID values are compared only at equal n.
+   - Common n: every row of the main table (reference, cond, uncond; test and
+     OOD) uses the same n_fid = min(test, OOD) images (after --n-samples), so
+     the test-vs-OOD gap is not an artefact of the sample size. The larger split
+     (test) is subsampled once with a fixed seed (CFG.seed), using the same
+     positions for generated and real images so the pairs (generated i, real i)
+     are kept. KID is unbiased, but is computed at the same n for consistency.
+     The test at its full n is reported apart ("quality_full_n") and must not
+     be compared with OOD.
    - KID (Binkowski et al. 2018): unbiased MMD^2 with the polynomial kernel
      (x.y / d + 1)^3, averaged over random subsets (mean +- std); the more
      reliable of the two at our sample sizes. Generated image i and real image i
@@ -230,8 +238,8 @@ def update(metric, images, real, device):
 
 def quality(gen, real, device):
     """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
-    n = min(len(gen), len(real))
-    gen, real = gen[:n], real[:n]
+    assert len(gen) == len(real), f"quality() needs sets of equal size, got {len(gen)} and {len(real)}"
+    n = len(gen)
     # MPS non supporta float64 (usato internamente da FID/KID per covarianza e kernel)
     metric_device = torch.device("cpu") if device.type == "mps" else device
     fid = FrechetInceptionDistance(feature=2048).to(metric_device)
@@ -320,12 +328,20 @@ def benchmark(model, diffusion, resolution, device, n, tokenizer=None, guidance=
 # ---------------------------------------------------------------- report
 
 def markdown_report(r):
+    def quality_rows(table):
+        rows = ["| model | split | n | FID | KID (x1e3) |", "|---|---|---|---|---|"]
+        for label in ("reference", "cond", "uncond"):
+            for split, q in table.get(label, {}).items():
+                rows.append(f"| {label} | {split} | {q['n']} | {q['fid']:.2f} | "
+                            f"{1e3 * q['kid']:.2f} +- {1e3 * q['kid_std']:.2f} |")
+        return rows
+
     lines = ["## Image quality (Inception-v3 features, torchmetrics)", "",
-             "| model | split | n | FID | KID (x1e3) |", "|---|---|---|---|---|"]
-    for label in ("reference", "cond", "uncond"):
-        for split, q in r["quality"].get(label, {}).items():
-            lines.append(f"| {label} | {split} | {q['n']} | {q['fid']:.2f} | "
-                         f"{1e3 * q['kid']:.2f} +- {1e3 * q['kid_std']:.2f} |")
+             f"All rows at the same n = {r['settings']['fid_n']} (test subsampled to the OOD size, "
+             f"seed {r['settings']['fid_subset_seed']}): test and OOD are comparable.", ""]
+    lines += quality_rows(r["quality"])
+    lines += ["", "### Test at its full n (NOT comparable with OOD: FID is biased by n)", ""]
+    lines += quality_rows(r["quality_full_n"])
 
     lines += ["", f"## Diversity across {r['settings']['seeds']} seeds (mean pairwise distance)", "",
               "| set | LPIPS | pixel RMS |", "|---|---|---|"]
@@ -393,13 +409,21 @@ def main():
 
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
     real = {name: load_real_images(resolution, idx) for name, idx in eval_idx.items()}
+    # FID/KID at one common n: the larger split is subsampled once (fixed seed); the same
+    # positions index generated and real images, so the pairs (generated i, real i) are kept
+    n_fid = min(len(r) for r in real.values())
+    fid_idx = {name: sorted(torch.randperm(len(r), generator=torch.Generator().manual_seed(CFG.seed))[:n_fid]
+                            .tolist()) for name, r in real.items()}
+    print(f"FID/KID at a common n = {n_fid} (sizes: " + ", ".join(f"{k} {len(v)}" for k, v in real.items()) + ")")
     results = {
         "settings": {"resolution": resolution, "cond_ckpt": args.ckpt, "cond_step": step,
                      "guidance": args.guidance, "guidance_source": guidance_source, "n_samples": args.n_samples, "seeds": args.seeds,
                      "n_prompts_per_split": args.n_prompts, "kid_subsets": KID_SUBSETS,
                      "kid_subset_size": KID_SUBSET_SIZE, "heldout_pairs": CFG.heldout_pairs,
-                     "split_sizes": {k: len(v) for k, v in splits.items()}},
-        "quality": {"reference": {}, "cond": {}}, "diversity": {}, "conditioning": {},
+                     "split_sizes": {k: len(v) for k, v in splits.items()},
+                     "fid_n": n_fid, "fid_subset_seed": CFG.seed},
+        "quality": {"reference": {}, "cond": {}}, "quality_full_n": {"reference": {}, "cond": {}},
+        "diversity": {}, "conditioning": {},
         "cost": {"device": str(device), "diffusion_steps": diffusion.T, "models": {}},
     }
 
@@ -433,12 +457,19 @@ def main():
     for name, r in real.items():
         conditioning("real (ceiling)", r, name)
 
+    def add_quality(label, gen, name):
+        """FID/KID of gen[k] vs real[name][k]: at the common n (main table) and, for a split
+        larger than n_fid, also at its full n (quality_full_n, not comparable across splits)."""
+        pos = fid_idx[name]
+        results["quality"][label][name] = quality(gen[pos], real[name][pos], device)
+        if len(real[name]) > n_fid:
+            results["quality_full_n"][label][name] = quality(gen[:len(real[name])], real[name], device)
+
     # Reference: random real train images vs the real test / OOD images
     generator = torch.Generator().manual_seed(CFG.seed)
     for name, r in real.items():
         pick = torch.randperm(len(splits["train"]), generator=generator)[:len(r)].tolist()
-        train_imgs = load_real_images(resolution, [splits["train"][i] for i in pick])
-        results["quality"]["reference"][name] = quality(train_imgs, r, device)
+        add_quality("reference", load_real_images(resolution, [splits["train"][i] for i in pick]), name)
 
     # Conditional model: image i from the caption of real image i
     for name, idx in eval_idx.items():
@@ -447,7 +478,7 @@ def main():
         gen = cached(f"{cache}_{name}_n{len(idx)}_{w}",
                      lambda: sample_images(model, diffusion, resolution, device, len(idx), args.batch,
                                            tokenizer, captions, args.guidance), args.regenerate)
-        results["quality"]["cond"][name] = quality(gen, real[name], device)
+        add_quality("cond", gen, name)
         conditioning("cond", gen, name)
 
     # Diversity across seeds (conditional model) + real reference
@@ -496,7 +527,9 @@ def main():
             gen = cached(f"{u_cache}_n{n}",
                          lambda: sample_images(u_model, u_diffusion, resolution, device, n, args.batch),
                          args.regenerate)
-            results["quality"]["uncond"] = {name: quality(gen, r, device) for name, r in real.items()}
+            results["quality"]["uncond"], results["quality_full_n"]["uncond"] = {}, {}
+            for name in real:
+                add_quality("uncond", gen, name)
             for name in real:
                 conditioning("uncond (floor)", gen, name)
             results["settings"].update(uncond_ckpt=uncond_path, uncond_step=u_step)
