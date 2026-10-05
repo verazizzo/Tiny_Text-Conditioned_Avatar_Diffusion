@@ -46,9 +46,17 @@ class Config:
     # Compositional split: attribute pairs that never appear together in
     # training. Images with any of these pairs form the compositional-OOD test.
     heldout_pairs: tuple = (
-        (("hair_color", 3), ("eye_color", 2)),   # red hair + green eyes
-        (("hair_color", 7), ("face_shape", 5)),  # black hair + round face
-        (("hair_color", 9), ("eye_color", 1)),   # white hair + blue eyes
+        # Coppia 1: Macro-colore + Macro-colore (contrasto globale pelle-capelli)
+        # Pelle molto chiara / pallida (10, pale) + Capelli neri (7, black)
+        (("face_color", 10), ("hair_color", 7)),
+
+        # Coppia 2: Attributo categorico/accessorio + Colore accessorio
+        # Occhiali rotondi (7, round glasses) + Montatura rossa (3, red)
+        (("glasses", 7), ("glasses_color", 3)),
+
+        # Coppia 3: Dettaglio macro + Dettaglio fine (benchmark originale rivisto)
+        # Capelli rossi (3, red) + Occhi verdi (2, green)
+        (("hair_color", 3), ("eye_color", 2)),
     )
     val_frac: float = 0.1
     test_frac: float = 0.1
