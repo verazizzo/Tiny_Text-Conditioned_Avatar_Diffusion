@@ -14,7 +14,7 @@ Test and OOD are never loaded here. evaluation.py then uses best_guidance by
 default, if it was computed for the same checkpoint and step.
 
 Outputs: results/val_guidance_<dataset>_<res>px.json and .md, cached samples
-in cache/eval/ (names start with cond_s<step>_val_), grids in figures/eval/<dataset>/.
+in <checkpoint folder>/eval_samples/ (names <best|last>_s<step>_val_...), grids in figures/eval/<dataset>/.
 
 Run from the project root:
     py tune_guidance.py
@@ -30,7 +30,7 @@ import torch
 from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 
 from evaluation import (RESULTS_DIR, cached, evaluate_diversity, load_real_images, load_split, mean_of,
-                        quality, sample_images, val_guidance_path)
+                        quality, sample_images, sample_names, val_guidance_path)
 from generate import CKPT_PATH, load_model
 from src.config import CFG, set_seed
 from src.training import get_device
@@ -66,6 +66,7 @@ def main():
     val_idx = load_split(rows)["val"][:args.n_val]
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
     step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
+    cache, fig = sample_names(args.ckpt, step)
     real = load_real_images(resolution, val_idx)
     captions = [rows[i]["caption"] for i in val_idx]
     prompts = captions[:args.n_prompts]
@@ -74,12 +75,12 @@ def main():
     candidates = []
     for w in guidances:
         print(f"Val samples: {len(val_idx)} captions, guidance {w:g}")
-        gen = cached(f"cond_s{step}_val_n{len(val_idx)}_w{w:g}",
+        gen = cached(f"{cache}_val_n{len(val_idx)}_w{w:g}",
                      lambda: sample_images(model, diffusion, resolution, device, len(val_idx), args.batch,
                                            tokenizer, captions, w), args.regenerate)
+        suffix = f"_val_diversity_p{len(prompts)}_s{args.seeds}_w{w:g}"
         per_prompt = evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, args.seeds, w,
-                                        f"cond_s{step}_val_diversity_p{len(prompts)}_s{args.seeds}_w{w:g}",
-                                        lpips, args.regenerate)
+                                        cache + suffix, fig + suffix, lpips, args.regenerate)
         candidates.append({"guidance": w, **quality(gen, real, device), "diversity": mean_of(per_prompt)})
 
     best = min(candidates, key=lambda c: c["kid"])

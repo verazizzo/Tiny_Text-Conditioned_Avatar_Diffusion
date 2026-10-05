@@ -71,8 +71,9 @@ chosen on val by tune_guidance.py for the same checkpoint, else
 CFG.guidance_scale). Test and OOD are only measured, once.
 
 Reproducibility: fixed seeds (sampling seed CFG.seed + batch index, random
-subsets). Generated images are cached as uint8 in cache/eval/ (name = run,
-checkpoint step, split, number of images, guidance), so the metrics can be
+subsets). Generated images are cached as uint8 in <checkpoint folder>/eval_samples/
+(name = checkpoint file, step, split, number of images, guidance: see
+sample_names), so the metrics can be
 recomputed without sampling again (--regenerate to resample).
 
 Outputs: results/eval_<dataset>_<res>px.json and .md, grids in figures/eval/<dataset>/.
@@ -106,7 +107,6 @@ from src.training import get_device, save_grid
 from src.unet import UNet
 from utils.build_legend import legend_name, load_captions, load_legend
 
-EVAL_CACHE_DIR = os.path.join(CFG.dataset_cache_dir, "eval")
 RESULTS_DIR = "results"
 FIGURES_DIR = os.path.join(CFG.figures_dir, "eval", CFG.dataset_name)
 KID_SUBSETS = 50
@@ -188,16 +188,27 @@ def sample_images(model, diffusion, resolution, device, n, batch, tokenizer=None
     return torch.cat(out)
 
 
-def cached(name, make, regenerate=False):
-    """Load cache/eval/<name>.npy, or build it with make() and save it."""
-    path = os.path.join(EVAL_CACHE_DIR, name + ".npy")
+def cached(path, make, regenerate=False):
+    """Load <path>.npy, or build it with make() and save it."""
+    path = path + ".npy"
     if os.path.exists(path) and not regenerate:
         print(f"Cached samples {path}")
         return torch.from_numpy(np.load(path))
     images = make()
-    os.makedirs(EVAL_CACHE_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     np.save(path, images.numpy())
     return images
+
+
+def sample_names(ckpt_path, step):
+    """(cache prefix, figure prefix) for the samples of a checkpoint: the cache
+    lives in <checkpoint folder>/eval_samples/, the figure name carries the run
+    folder (e.g. cond_10k_64px), so different models never share a file."""
+    folder, file = os.path.split(os.path.abspath(ckpt_path))
+    stem = f"{os.path.splitext(file)[0]}_s{step}"
+    rel = os.path.relpath(folder, os.path.abspath(CFG.checkpoints_dir))
+    run = os.path.basename(folder) if rel.startswith("..") else rel.replace(os.sep, "_")
+    return os.path.join(folder, "eval_samples", stem), f"{run}_{stem}"
 
 
 def load_uncond(path, device):
@@ -258,8 +269,8 @@ def pick_prompts(rows, splits, n):
     return test, ood
 
 
-def evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, n_seeds, guidance, name,
-                       lpips, regenerate):
+def evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, n_seeds, guidance,
+                       cache_path, grid_name, lpips, regenerate):
     """Sample every prompt with n_seeds seeds. Returns per-prompt diversity and saves a grid."""
     def make_all():
         groups = []
@@ -269,10 +280,10 @@ def evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts,
             groups.append(to_uint8(x))
         return torch.stack(groups, dim=1)  # (P, S, 3, H, W)
 
-    images = cached(name, make_all, regenerate)
+    images = cached(cache_path, make_all, regenerate)
     per_prompt = [{"prompt": p, **group_diversity(g, lpips, device)} for p, g in zip(prompts, images)]
     titles = [f"seed {CFG.seed + s}" if p == 0 else "" for p in range(len(prompts)) for s in range(n_seeds)]
-    save_grid(to_float(images.flatten(0, 1)), os.path.join(FIGURES_DIR, name + ".png"), titles, ncols=n_seeds)
+    save_grid(to_float(images.flatten(0, 1)), os.path.join(FIGURES_DIR, grid_name + ".png"), titles, ncols=n_seeds)
     return per_prompt
 
 
@@ -378,6 +389,7 @@ def main():
     args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step)
     print(f"Guidance scale {args.guidance:g} ({guidance_source})")
     w = f"w{args.guidance:g}"
+    cache, fig = sample_names(args.ckpt, step)
 
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
     real = {name: load_real_images(resolution, idx) for name, idx in eval_idx.items()}
@@ -432,7 +444,7 @@ def main():
     for name, idx in eval_idx.items():
         print(f"Conditional samples: {name}, {len(idx)} captions, guidance {args.guidance:g}")
         captions = [rows[i]["caption"] for i in idx]
-        gen = cached(f"cond_s{step}_{name}_n{len(idx)}_{w}",
+        gen = cached(f"{cache}_{name}_n{len(idx)}_{w}",
                      lambda: sample_images(model, diffusion, resolution, device, len(idx), args.batch,
                                            tokenizer, captions, args.guidance), args.regenerate)
         results["quality"]["cond"][name] = quality(gen, real[name], device)
@@ -442,9 +454,9 @@ def main():
     lpips = LearnedPerceptualImagePatchSimilarity(net_type="alex", normalize=True).to(device).eval()
     test_prompts, ood_prompts = pick_prompts(rows, splits, args.n_prompts)
     for name, prompts in (("test", test_prompts), ("ood", ood_prompts)):
+        suffix = f"_diversity_{name}_p{len(prompts)}_s{args.seeds}_{w}"
         per_prompt = evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, args.seeds,
-                                        args.guidance, f"cond_s{step}_diversity_{name}_p{len(prompts)}"
-                                        f"_s{args.seeds}_{w}", lpips, args.regenerate)
+                                        args.guidance, cache + suffix, fig + suffix, lpips, args.regenerate)
         results["diversity"][f"cond, {name} prompts"] = {"mean": mean_of(per_prompt), "per_prompt": per_prompt}
     groups = []
     for _ in range(len(test_prompts) + len(ood_prompts)):
@@ -480,7 +492,8 @@ def main():
         else:
             n = max(len(r) for r in real.values())
             print(f"Unconditional samples: {n}")
-            gen = cached(f"uncond_s{u_step}_n{n}",
+            u_cache, _ = sample_names(uncond_path, u_step)
+            gen = cached(f"{u_cache}_n{n}",
                          lambda: sample_images(u_model, u_diffusion, resolution, device, n, args.batch),
                          args.regenerate)
             results["quality"]["uncond"] = {name: quality(gen, r, device) for name, r in real.items()}
