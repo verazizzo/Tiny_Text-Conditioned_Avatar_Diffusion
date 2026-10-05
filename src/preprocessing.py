@@ -7,6 +7,11 @@ Steps (parameters in src/config.py, saved to cache/config.json):
    when downscaling ~8x).
 3. The resized uint8 images are saved once in cache/images_<res>.npy, in the
    same order as cache/captions.csv, so every run uses identical inputs.
+   Next to it, cache/images_<res>.json records the parameters that produced it
+   (resolution, background, resize filter, number and sha1 of the ordered image
+   names). The cache is reused only if they equal the current ones; otherwise
+   it is rebuilt (preprocess_images) or refused (load_preprocessed_images).
+   cache/config.json alone is not enough: it is rewritten on every run.
 4. Normalization to [-1, 1] (x / 127.5 - 1), the standard DDPM range. It is
    fixed, so no statistics are computed on the data (nothing leaks from the
    validation/test images).
@@ -14,7 +19,10 @@ No data augmentation: a horizontal flip would change asymmetric attributes
 (e.g. hair tucked to one side) and make the caption wrong.
 """
 
+import hashlib
+import json
 import os
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -42,25 +50,62 @@ def normalize(image):
     return x * (high - low) + low
 
 
+def image_cache_meta(rows, resolution=CFG.resolution):
+    """Parameters that determine cache/images_<res>.npy for the given captions.csv rows."""
+    names = "\n".join(row["image"] for row in rows).encode()
+    return {"resolution": resolution, "background": CFG.background, "resize_filter": CFG.resize_filter,
+            "n_images": len(rows), "images_sha1": hashlib.sha1(names).hexdigest()}
+
+
+def check_image_cache(rows, resolution=CFG.resolution):
+    """None if the image cache at `resolution` matches the current parameters, else the reason."""
+    cfg = replace(CFG, resolution=resolution)
+    if not os.path.exists(cfg.image_cache_path):
+        return f"{cfg.image_cache_path} missing"
+    if not os.path.exists(cfg.image_meta_path):
+        return f"{cfg.image_meta_path} missing (cache built without its parameters)"
+    with open(cfg.image_meta_path) as f:
+        saved = json.load(f)
+    current = image_cache_meta(rows, resolution)
+    diff = [f"{k}: cached {saved.get(k)!r}, current {v!r}" for k, v in current.items() if saved.get(k) != v]
+    if diff:
+        return "image cache built with other parameters (" + "; ".join(diff) + ")"
+    if len(np.load(cfg.image_cache_path, mmap_mode="r")) != len(rows):
+        return f"{cfg.image_cache_path} incomplete"
+    return None
+
+
 def preprocess_images():
     """Preprocess every image listed in captions.csv and save the cache.
 
-    Skipped if the cache already exists with the right number of images.
+    Skipped if the cache already exists and was built with the current parameters.
     """
     rows = load_captions()
     path = CFG.image_cache_path
-    if os.path.exists(path) and len(np.load(path, mmap_mode="r")) == len(rows):
+    reason = check_image_cache(rows)
+    if reason is None:
         print(f"Preprocessed images already in {path}, skipped")
         return
+    print(f"Preprocessing images: {reason}")
 
     images = np.empty((len(rows), CFG.resolution, CFG.resolution, 3), dtype=np.uint8)
     for i, row in enumerate(rows):
         images[i] = preprocess_image(os.path.join(CFG.images_dir, row["image"]))
+    if os.path.exists(CFG.image_meta_path):
+        os.remove(CFG.image_meta_path)  # no valid sidecar next to a partially written .npy
     np.save(path, images)
+    with open(CFG.image_meta_path, "w") as f:
+        json.dump(image_cache_meta(rows), f, indent=2)
     save_config()
     print(f"{len(images)} images preprocessed to {CFG.resolution}x{CFG.resolution} -> {path}")
 
 
-def load_preprocessed_images():
-    """uint8 array (N, resolution, resolution, 3), same order as captions.csv."""
-    return np.load(CFG.image_cache_path, mmap_mode="r")
+def load_preprocessed_images(rows=None, resolution=CFG.resolution):
+    """uint8 array (N, resolution, resolution, 3), same order as captions.csv.
+
+    Raises if the cache was built with other preprocessing parameters or captions.
+    """
+    reason = check_image_cache(load_captions() if rows is None else rows, resolution)
+    if reason is not None:
+        raise RuntimeError(f"{reason}: run the preprocessing again (src.preprocessing.preprocess_images)")
+    return np.load(replace(CFG, resolution=resolution).image_cache_path, mmap_mode="r")

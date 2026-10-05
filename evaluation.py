@@ -111,6 +111,7 @@ from src.attribute_classifier import (ATTRIBUTES, accuracy_report, classifier_ck
 from src.config import CFG, set_seed
 from src.data_loading import has_pair
 from src.diffusion import GaussianDiffusion
+from src.preprocessing import load_preprocessed_images
 from src.training import get_device, save_grid
 from src.unet import UNet
 from utils.build_legend import legend_name, load_captions, load_legend
@@ -156,12 +157,10 @@ def load_split(rows):
     return splits
 
 
-def load_real_images(resolution, indices):
-    """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution."""
-    path = os.path.join(CFG.dataset_cache_dir, f"images_{resolution}.npy")
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"{path} missing: preprocess the images at {resolution}px first")
-    images = np.load(path, mmap_mode="r")[np.asarray(indices)]  # (N, H, W, 3), order of `indices`
+def load_real_images(resolution, indices, rows):
+    """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution
+    (checked against the current preprocessing parameters and captions.csv rows)."""
+    images = load_preprocessed_images(rows, resolution)[np.asarray(indices)]  # (N, H, W, 3), order of `indices`
     return torch.from_numpy(np.ascontiguousarray(images)).permute(0, 3, 1, 2).contiguous()
 
 
@@ -401,14 +400,21 @@ def main():
     rows = load_captions()
     splits = load_split(rows)
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
-    step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
+    ckpt_meta = torch.load(args.ckpt, map_location="cpu", weights_only=False)
+    step = ckpt_meta["step"]
+    # The real images are checked against the current CFG: warn if the model was trained on others
+    for key in ("background", "resize_filter"):
+        trained = ckpt_meta.get("config", {}).get(key)
+        if trained is not None and trained != getattr(CFG, key):
+            print(f"Warning: checkpoint trained with {key}={trained!r}, current {getattr(CFG, key)!r}")
+    del ckpt_meta
     args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step)
     print(f"Guidance scale {args.guidance:g} ({guidance_source})")
     w = f"w{args.guidance:g}"
     cache, fig = sample_names(args.ckpt, step)
 
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
-    real = {name: load_real_images(resolution, idx) for name, idx in eval_idx.items()}
+    real = {name: load_real_images(resolution, idx, rows) for name, idx in eval_idx.items()}
     # FID/KID at one common n: the larger split is subsampled once (fixed seed); the same
     # positions index generated and real images, so the pairs (generated i, real i) are kept
     n_fid = min(len(r) for r in real.values())
@@ -469,7 +475,7 @@ def main():
     generator = torch.Generator().manual_seed(CFG.seed)
     for name, r in real.items():
         pick = torch.randperm(len(splits["train"]), generator=generator)[:len(r)].tolist()
-        add_quality("reference", load_real_images(resolution, [splits["train"][i] for i in pick]), name)
+        add_quality("reference", load_real_images(resolution, [splits["train"][i] for i in pick], rows), name)
 
     # Conditional model: image i from the caption of real image i
     for name, idx in eval_idx.items():
@@ -492,7 +498,7 @@ def main():
     groups = []
     for _ in range(len(test_prompts) + len(ood_prompts)):
         pick = torch.randperm(len(splits["test"]), generator=generator)[:args.seeds].tolist()
-        groups.append(group_diversity(load_real_images(resolution, [splits["test"][i] for i in pick]),
+        groups.append(group_diversity(load_real_images(resolution, [splits["test"][i] for i in pick], rows),
                                       lpips, device))
     results["diversity"]["random real test images"] = mean_of(groups)
     del lpips

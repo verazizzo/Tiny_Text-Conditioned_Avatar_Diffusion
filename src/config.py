@@ -144,6 +144,11 @@ class Config:
         return os.path.join(self.dataset_cache_dir, f"images_{self.resolution}.npy")
 
     @property
+    def image_meta_path(self):
+        # Preprocessing parameters that produced image_cache_path (checked before reuse)
+        return os.path.splitext(self.image_cache_path)[0] + ".json"
+
+    @property
     def config_snapshot_path(self):
         return os.path.join(self.dataset_cache_dir, "config.json")
 
