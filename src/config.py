@@ -34,7 +34,7 @@ class Config:
 
     # Subfolders of images_dir to use (each holds 10k avatars). Use ("0",)
     # for 10k or tuple(str(i) for i in range(10)) for the full 100k dataset.
-    subfolders: tuple = ("0",)
+    subfolders: tuple = ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
 
     # Hair in captions: "style" = fine legend name (111 styles),
     # "group" = coarse length category (bald/short/medium-length/long/tied-up)
