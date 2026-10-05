@@ -31,6 +31,8 @@ PAD, UNK, BOS, EOS = range(len(SPECIALS))
 TOKEN_RE = re.compile(r"[a-z0-9]+(?:[-'][a-z0-9]+)*|,")
 
 VOCAB_PATH = os.path.join(CFG.dataset_cache_dir, "vocab.json")
+# Vocabulary coverage of every split (unknown words, truncated captions), written by build_tokenizer
+COVERAGE_PATH = os.path.join(CFG.dataset_cache_dir, "vocab_coverage.json")
 
 
 def split_words(text):
@@ -102,11 +104,15 @@ def build_tokenizer(rows, splits):
     tokenizer.save(counts=counts)
     print(f"Tokenizer: {len(tokenizer)} tokens ({len(SPECIALS)} special), "
           f"max_len={tokenizer.max_len} -> {VOCAB_PATH}")
+    coverage = {}
     for name, indices in splits.items():
         captions = [rows[i]["caption"] for i in indices]
-        n_unk = sum(len(tokenizer.unknown_words(c)) for c in captions)
-        n_long = sum(len(split_words(c)) + 2 > tokenizer.max_len for c in captions)
-        #print(f"  {name:5s}: {len(captions)} captions, {n_unk} unknown words, {n_long} truncated")
+        coverage[name] = {"captions": len(captions),
+                          "unknown_words": sum(len(tokenizer.unknown_words(c)) for c in captions),
+                          "truncated": sum(len(split_words(c)) + 2 > tokenizer.max_len for c in captions)}
+    with open(COVERAGE_PATH, "w") as f:
+        json.dump(coverage, f, indent=2)
+    print(f"Coverage per split (captions, unknown words, truncated) -> {COVERAGE_PATH}")
     return tokenizer
 
 
