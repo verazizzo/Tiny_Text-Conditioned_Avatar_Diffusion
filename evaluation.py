@@ -93,7 +93,6 @@ Run from the project root:
 """
 
 import argparse
-import csv
 import gc
 import json
 import os
@@ -109,7 +108,7 @@ from generate import CKPT_PATH, DEFAULT_PROMPT, default_ckpt, load_model
 from src.attribute_classifier import (ATTRIBUTES, accuracy_report, classifier_ckpt, load_classifier,
                                       make_targets, predict)
 from src.config import CFG, set_seed
-from src.data_loading import has_pair
+from src.data_loading import has_pair, load_split  # load_split also imported from here by other scripts
 from src.diffusion import GaussianDiffusion
 from src.preprocessing import load_preprocessed_images
 from src.training import get_device, save_grid
@@ -147,17 +146,7 @@ def resolve_guidance(cli_value, resolution, ckpt_path, step):
 
 # ---------------------------------------------------------------- data
 
-def load_split(rows):
-    """{split: [row indices]} from the saved cache/split.csv (the split the models were trained on)."""
-    with open(os.path.join(CFG.dataset_cache_dir, "split.csv"), newline="") as f:
-        split_of = {r["image"]: r["split"] for r in csv.DictReader(f)}
-    splits = {}
-    for i, row in enumerate(rows):
-        splits.setdefault(split_of[row["image"]], []).append(i)
-    return splits
-
-
-def load_real_images(resolution, indices, rows):
+def load_real_images(resolution, indices, rows=None):
     """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution
     (checked against the current preprocessing parameters and captions.csv rows)."""
     images = load_preprocessed_images(rows, resolution)[np.asarray(indices)]  # (N, H, W, 3), order of `indices`

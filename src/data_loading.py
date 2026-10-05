@@ -107,6 +107,16 @@ def split_dataset(dataset):
     return {name: Subset(dataset, indices) for name, indices in splits.items()}
 
 
+def load_split(rows):
+    """{split: [row indices]} from the saved cache/split.csv (the split the models were trained on)."""
+    with open(os.path.join(CFG.dataset_cache_dir, "split.csv"), newline="") as f:
+        split_of = {r["image"]: r["split"] for r in csv.DictReader(f)}
+    splits = {}
+    for i, row in enumerate(rows):
+        splits.setdefault(split_of[row["image"]], []).append(i)
+    return splits
+
+
 def make_dataloaders(batch_size=CFG.batch_size):
     """Return a dict of DataLoaders: train, val, test, ood (only train is shuffled)."""
     subsets = split_dataset(CartoonDatasetWithAttributes())

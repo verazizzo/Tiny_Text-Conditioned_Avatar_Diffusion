@@ -104,16 +104,25 @@ def build_tokenizer(rows, splits):
     tokenizer.save(counts=counts)
     print(f"Tokenizer: {len(tokenizer)} tokens ({len(SPECIALS)} special), "
           f"max_len={tokenizer.max_len} -> {VOCAB_PATH}")
+    with open(COVERAGE_PATH, "w") as f:
+        json.dump(vocab_coverage(tokenizer, rows, splits), f, indent=2)
+    print(f"Coverage per split (captions, unknown words, truncated) -> {COVERAGE_PATH}")
+    return tokenizer
+
+
+def vocab_coverage(tokenizer, rows, splits):
+    """{split: counts} of how the (train-only) vocabulary covers the captions of each split."""
     coverage = {}
     for name, indices in splits.items():
         captions = [rows[i]["caption"] for i in indices]
-        coverage[name] = {"captions": len(captions),
-                          "unknown_words": sum(len(tokenizer.unknown_words(c)) for c in captions),
+        words = [w for c in captions for w in split_words(c)]
+        unknown = Counter(w for w in words if w not in tokenizer.stoi)
+        coverage[name] = {"captions": len(captions), "words": len(words),
+                          "distinct_words": len(set(words)),
+                          "unknown_words": sum(unknown.values()),
+                          "unknown_distinct": sorted(unknown),
                           "truncated": sum(len(split_words(c)) + 2 > tokenizer.max_len for c in captions)}
-    with open(COVERAGE_PATH, "w") as f:
-        json.dump(coverage, f, indent=2)
-    print(f"Coverage per split (captions, unknown words, truncated) -> {COVERAGE_PATH}")
-    return tokenizer
+    return coverage
 
 
 def make_collate(tokenizer):
