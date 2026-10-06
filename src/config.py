@@ -98,8 +98,8 @@ class Config:
     weight_decay: float = 0.0
     grad_clip: float = 1.0             # max gradient norm
     ema_decay: float = 0.999           # EMA of the weights, used for sampling
-    train_steps: int = 120_000         # hard cap; early stopping may end sooner
-    early_stop_min_delta: float = 0.015
+    train_steps: int = 200_000         # hard cap; early stopping may end sooner
+    early_stop_min_delta: float = 0.02
     early_stop_patience: int = 3
     log_every: int = 100
     sample_every: int = 2_000
