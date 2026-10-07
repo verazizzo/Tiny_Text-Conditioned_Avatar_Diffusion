@@ -38,7 +38,7 @@ def preprocess_image(path):
     """Load one avatar PNG as a uint8 array (resolution, resolution, 3)."""
     rgba = Image.open(path).convert("RGBA")
     background = Image.new("RGBA", rgba.size, CFG.background)
-    rgb = Image.alpha_composite(background, rgba).convert("RGB")
+    rgb = Image.alpha_composite(background, rgba).convert("RGB") # Sovrappone avatar e background
     rgb = rgb.resize((CFG.resolution, CFG.resolution), RESIZE_FILTERS[CFG.resize_filter])
     return np.asarray(rgb, dtype=np.uint8)
 
@@ -60,6 +60,7 @@ def image_cache_meta(rows, resolution=CFG.resolution):
 def check_image_cache(rows, resolution=CFG.resolution):
     """None if the image cache at `resolution` matches the current parameters, else the reason."""
     cfg = replace(CFG, resolution=resolution)
+    # Controlla se già esiste images_px.npy
     if not os.path.exists(cfg.image_cache_path):
         return f"{cfg.image_cache_path} missing"
     if not os.path.exists(cfg.image_meta_path):
@@ -67,32 +68,35 @@ def check_image_cache(rows, resolution=CFG.resolution):
     with open(cfg.image_meta_path) as f:
         saved = json.load(f)
     current = image_cache_meta(rows, resolution)
+    # Controlla se i metadati cached sono gli stessi di quelli calcolati attuali (current)
     diff = [f"{k}: cached {saved.get(k)!r}, current {v!r}" for k, v in current.items() if saved.get(k) != v]
     if diff:
         return "image cache built with other parameters (" + "; ".join(diff) + ")"
+    # Controlla se images_px.npy è completo
     if len(np.load(cfg.image_cache_path, mmap_mode="r")) != len(rows):
         return f"{cfg.image_cache_path} incomplete"
     return None
 
 
-def preprocess_images():
+def preprocess_images(): 
     """Preprocess every image listed in captions.csv and save the cache.
 
     Skipped if the cache already exists and was built with the current parameters.
     """
     rows = load_captions()
     path = CFG.image_cache_path
-    reason = check_image_cache(rows)
+    reason = check_image_cache(rows) # Motivo per cui (ri)costruiamo images_px.npy
     if reason is None:
         print(f"Preprocessed images already in {path}, skipped")
         return
     print(f"Preprocessing images: {reason}")
 
+    # Crea tensori (N, H, W, C)
     images = np.empty((len(rows), CFG.resolution, CFG.resolution, 3), dtype=np.uint8)
     for i, row in enumerate(rows):
         images[i] = preprocess_image(os.path.join(CFG.images_dir, row["image"]))
     if os.path.exists(CFG.image_meta_path):
-        os.remove(CFG.image_meta_path)  # no valid sidecar next to a partially written .npy
+        os.remove(CFG.image_meta_path)  # remove if partially written .npy
     np.save(path, images)
     with open(CFG.image_meta_path, "w") as f:
         json.dump(image_cache_meta(rows), f, indent=2)

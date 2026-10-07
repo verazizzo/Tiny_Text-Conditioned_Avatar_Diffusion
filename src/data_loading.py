@@ -128,13 +128,13 @@ def prepare_data():
     """Download the dataset (if missing), index the attributes, check the legend,
     cache the captions, preprocess the images. Every step reuses its cache."""
     download_dataset()
-    build_index()
-    check_legend()
-    build_captions()
-    preprocess_images()
+    build_index() # Crea attributes.csv e n_variants.json
+    check_legend() # Carica la legenda e controlla non ci siano errori
+    build_captions() # Crea captions.csv
+    preprocess_images() # Crea file images_px.npy con immagini preprocessate
 
 
-def setup_data(batch_size=CFG.batch_size):
+def setup_data(batch_size=CFG.batch_size): 
     """Everything needed before training, shared by train.py and the smoke test.
 
     Prepares the cached data, builds the compositional split and the loaders,
@@ -143,13 +143,18 @@ def setup_data(batch_size=CFG.batch_size):
     Returns (loaders, tokenizer).
     """
     prepare_data()
-    loaders = make_dataloaders(batch_size)
+    # Crea un dataloader per ogni split, dove ogni DataLoader è iterabile per batch; 
+    # Accedendo ad ogni immagine (__getitem__), questo viene normalizzato e trasformato in tensore
+    loaders = make_dataloaders(batch_size) 
     print("Split: " + ", ".join(f"{name} {len(loader.dataset)}" for name, loader in loaders.items()))
 
-    # Vocabulary from the train split only; the other splits are just checked
+    # splits = dizionario split_name : array di indici delle immagini nello split
     splits = {name: loader.dataset.indices for name, loader in loaders.items()}
+    # crea vocab.json e vocab_coverage.json, poi costruisce e istanzia un WordTokenizer
     tokenizer = build_tokenizer(loaders["train"].dataset.dataset.rows, splits)
+    # riceve una funzione che trasforma un batch in tensori (image, label, caption)che ritorna con id, mask
     collate = make_collate(tokenizer)
+    # prende i DataLoader di ogni split, e trasforma ogni batch con collate
     for loader in loaders.values():
         loader.collate_fn = collate
     return loaders, tokenizer

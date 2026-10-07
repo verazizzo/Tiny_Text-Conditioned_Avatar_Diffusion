@@ -116,7 +116,7 @@ class GaussianDiffusion:
     """
 
     def __init__(self, kind=CFG.beta_schedule, T=CFG.diffusion_steps):
-        self.T = T
+        self.T = T 
         betas = make_betas(kind, T)
         alphas = 1 - betas
         alphas_cumprod = torch.cumprod(alphas, dim=0)  # alpha_bar_t
@@ -132,7 +132,10 @@ class GaussianDiffusion:
         # alpha_bar_{-1} = 1 by convention (x_{-1} is the clean image).
         # Source: eq. 6-7 of [1]; same quantities as posterior_variance,
         # posterior_mean_coef1/2 in GaussianDiffusion.__init__ of [1] and [2].
+
+        # prende il vettore degli alpha per ogni t, elimina l'ultimo elemento, aggiunge 1 in testa
         alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
+        # 
         self.posterior_variance = (betas * (1 - alphas_cumprod_prev) / (1 - alphas_cumprod)).float()
         self.posterior_coef_x0 = (betas * alphas_cumprod_prev.sqrt() / (1 - alphas_cumprod)).float()
         self.posterior_coef_xt = ((1 - alphas_cumprod_prev) * alphas.sqrt() / (1 - alphas_cumprod)).float()

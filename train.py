@@ -55,13 +55,18 @@ def main():
                  "venv/bin/python on macOS), or pass --allow-cpu to train on the CPU.")
 
     set_seed()
-    loaders, tokenizer = setup_data()
+
+    # Effettua il data loading, fa preprocessing (normalizzazione, sfondo, resize, conversione RGB), costruisce il tokenizer
+    loaders, tokenizer = setup_data() 
+    # (!) tokenizer serve solo per vocab_size e max_len
+    # (!) loaders viene usata per estrarre: images, labels, ids, mask, captions
 
     # Intermediate forward-diffusion steps of one training image, for the report
     images, labels, ids, mask, captions = next(iter(loaders["train"]))
     save_forward_preview(images[0], captions[0], run_name=run)
 
     diffusion = GaussianDiffusion()
+
     if args.uncond:
         model = UNet()
         train_loop(model, diffusion, loaders["train"], run_name=run, steps=args.steps, resume=args.resume,
