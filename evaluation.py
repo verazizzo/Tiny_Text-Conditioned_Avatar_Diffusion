@@ -84,7 +84,8 @@ subsets). Generated images are cached as uint8 in <checkpoint folder>/eval_sampl
 sample_names), so the metrics can be
 recomputed without sampling again (--regenerate to resample).
 
-Outputs: results/eval_<dataset>_<res>px.json and .md, grids in figures/eval/<dataset>/.
+Outputs: results/eval_<dataset>_<res>px.json and .md (+ _<tag> with --tag, for ablations),
+grids in figures/eval/<dataset>/.
 
 Run from the project root:
     py evaluation.py
@@ -122,17 +123,22 @@ KID_SUBSET_SIZE = 100
 METRIC_BATCH = 200
 
 
-def val_guidance_path(resolution):
+def tag_suffix(tag):
+    """'' or '_<tag>': output files of an ablation (--tag) never overwrite the main run's."""
+    return f"_{tag}" if tag else ""
+
+
+def val_guidance_path(resolution, tag=""):
     """Results of tune_guidance.py (guidance scale chosen on the val split)."""
-    return os.path.join(RESULTS_DIR, f"val_guidance_{CFG.dataset_name}_{resolution}px.json")
+    return os.path.join(RESULTS_DIR, f"val_guidance_{CFG.dataset_name}_{resolution}px{tag_suffix(tag)}.json")
 
 
-def resolve_guidance(cli_value, resolution, ckpt_path, step):
+def resolve_guidance(cli_value, resolution, ckpt_path, step, tag=""):
     """(guidance, source): the --guidance value, else the one chosen on val for
     this checkpoint by tune_guidance.py, else CFG.guidance_scale."""
     if cli_value is not None:
         return cli_value, "cli"
-    path = val_guidance_path(resolution)
+    path = val_guidance_path(resolution, tag)
     if os.path.exists(path):
         with open(path) as f:
             tuned = json.load(f)
@@ -403,6 +409,8 @@ def main():
     parser.add_argument("--classifier-ckpt", default=None,
                         help="attribute classifier (default checkpoints/classifier/<dataset>/<res>px/best.pt)")
     parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
+    parser.add_argument("--tag", default="",
+                        help="suffix of the output files (ablations), e.g. noshuffle -> eval_<dataset>_<res>px_noshuffle")
     args = parser.parse_args()
 
     set_seed()
@@ -418,7 +426,7 @@ def main():
         if trained is not None and trained != getattr(CFG, key):
             print(f"Warning: checkpoint trained with {key}={trained!r}, current {getattr(CFG, key)!r}")
     del ckpt_meta
-    args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step)
+    args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step, args.tag)
     print(f"Guidance scale {args.guidance:g} ({guidance_source})")
     w = f"w{args.guidance:g}"
     cache, fig = sample_names(args.ckpt, step)
@@ -557,7 +565,7 @@ def main():
                 "sampling": [benchmark(u_model, u_diffusion, resolution, device, n) for n in (1, args.batch)]}
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
-    path = os.path.join(RESULTS_DIR, f"eval_{CFG.dataset_name}_{resolution}px")
+    path = os.path.join(RESULTS_DIR, f"eval_{CFG.dataset_name}_{resolution}px{tag_suffix(args.tag)}")
     with open(path + ".json", "w") as f:
         json.dump(results, f, indent=2)
     report = markdown_report(results)

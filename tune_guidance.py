@@ -13,7 +13,7 @@ image i, and the generated set is compared with the real val images:
 Test and OOD are never loaded here. evaluation.py then uses best_guidance by
 default, if it was computed for the same checkpoint and step.
 
-Outputs: results/val_guidance_<dataset>_<res>px.json and .md, cached samples
+Outputs: results/val_guidance_<dataset>_<res>px.json and .md (+ _<tag> with --tag), cached samples
 in <checkpoint folder>/eval_samples/ (names <best|last>_s<step>_val_...), grids in figures/eval/<dataset>/.
 
 Run from the project root:
@@ -57,6 +57,8 @@ def main():
     parser.add_argument("--n-prompts", type=int, default=4, help="val prompts for the diversity")
     parser.add_argument("--seeds", type=int, default=4, help="seeds per diversity prompt")
     parser.add_argument("--regenerate", action="store_true", help="ignore the cached samples")
+    parser.add_argument("--tag", default="",
+                        help="suffix of the output files (ablations), read by evaluation.py --tag")
     args = parser.parse_args()
     guidances = [float(g) for g in args.guidances.split(",")]
 
@@ -88,7 +90,7 @@ def main():
                "seeds": args.seeds, "n_prompts": len(prompts), "criterion": "lowest KID on val",
                "best_guidance": best["guidance"], "candidates": candidates}
     os.makedirs(RESULTS_DIR, exist_ok=True)
-    path = val_guidance_path(resolution)
+    path = val_guidance_path(resolution, args.tag)
     with open(path, "w") as f:
         json.dump(results, f, indent=2)
     report = markdown_table(results)

@@ -12,6 +12,7 @@ on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
     python train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
     python train.py --steps 20000   # override the step cap CFG.train_steps
     python train.py --allow-cpu     # train even if no CUDA/MPS GPU is found (very slow)
+    python train.py --run-name cond_noshuffle   # ablation in its own checkpoint folder
 
 Validation: every CFG.val_every steps the EMA model is evaluated on the val
 split (src/validation.py) -> val_history.csv; the checkpoint with the lowest
@@ -42,7 +43,10 @@ def main():
     parser.add_argument("--resume", action="store_true", help="resume from the last checkpoint")
     parser.add_argument("--steps", type=int, default=CFG.train_steps, help="max total optimizer steps (early stopping may end sooner)")
     parser.add_argument("--allow-cpu", action="store_true", help="train on the CPU if no GPU is available")
+    parser.add_argument("--run-name", default=None,
+                        help="checkpoint folder (default: cond / uncond), e.g. cond_noshuffle")
     args = parser.parse_args()
+    run = args.run_name or ("uncond" if args.uncond else "cond")
 
     # A Python without the GPU build of PyTorch would silently train on the CPU
     if get_device().type == "cpu" and not args.allow_cpu:
@@ -55,12 +59,12 @@ def main():
 
     # Intermediate forward-diffusion steps of one training image, for the report
     images, labels, ids, mask, captions = next(iter(loaders["train"]))
-    save_forward_preview(images[0], captions[0], run_name="cond" if not args.uncond else "uncond")
+    save_forward_preview(images[0], captions[0], run_name=run)
 
     diffusion = GaussianDiffusion()
     if args.uncond:
         model = UNet()
-        train_loop(model, diffusion, loaders["train"], run_name="uncond", steps=args.steps, resume=args.resume,
+        train_loop(model, diffusion, loaders["train"], run_name=run, steps=args.steps, resume=args.resume,
                    val_loader=loaders["val"])
         return
 
@@ -71,7 +75,7 @@ def main():
     # (only used to look at the samples, never to train or build the vocabulary)
     val = loaders["val"].dataset
     preview_captions = [val.dataset.rows[i]["caption"] for i in val.indices[:CFG.n_preview_samples]]
-    train_loop(model, diffusion, loaders["train"], run_name="cond", steps=args.steps, resume=args.resume,
+    train_loop(model, diffusion, loaders["train"], run_name=run, steps=args.steps, resume=args.resume,
                conditional=True, preview_cond=tokenizer(preview_captions), val_loader=loaders["val"])
 
 
