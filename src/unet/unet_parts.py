@@ -96,6 +96,7 @@ class TimeMLP(nn.Module):
     def __init__(self, base_dim, time_dim):
         super().__init__()
         self.base_dim = base_dim
+        # mapping del timestep embedding da 64 a 4*64=256
         self.mlp = nn.Sequential(nn.Linear(base_dim, time_dim), nn.SiLU(), nn.Linear(time_dim, time_dim))
 
     def forward(self, t):
@@ -116,7 +117,7 @@ class ResBlock(nn.Module):
 
     def __init__(self, in_ch, out_ch, time_dim, dropout, num_groups):
         super().__init__()
-        self.norm1 = nn.GroupNorm(num_groups, in_ch)
+        self.norm1 = nn.GroupNorm(num_groups, in_ch) # anche se num_groups=32, x resta (B, in_ch, H, W)
         self.conv1 = nn.Conv2d(in_ch, out_ch, 3, padding=1)
         # One scale and one shift per output channel
         self.time_proj = nn.Sequential(nn.SiLU(), nn.Linear(time_dim, 2 * out_ch))
@@ -127,7 +128,10 @@ class ResBlock(nn.Module):
         self.skip = nn.Conv2d(in_ch, out_ch, 1) if in_ch != out_ch else nn.Identity()
 
     def forward(self, x, temb):
+        # groupNorm -> silu -> conv -> groupNorm -> self + scale and shift -> silu -> dropout -> conv
         h = self.conv1(F.silu(self.norm1(x)))
+        # [:, :, None, None] -> aggiunge due dim. vuote
+        # Forma: (B, 2 * out_ch, 1, 1), dove .chunk(2, dim=1) divide il tensore
         scale, shift = self.time_proj(temb)[:, :, None, None].chunk(2, dim=1)
         h = self.norm2(h) * (1 + scale) + shift
         h = self.conv2(self.dropout(F.silu(h)))
@@ -148,14 +152,14 @@ class SelfAttention(nn.Module):
 
     def __init__(self, ch, num_groups, num_heads=4):
         super().__init__()
-        self.norm = nn.GroupNorm(num_groups, ch)
+        self.norm = nn.GroupNorm(num_groups, ch) 
         self.attn = nn.MultiheadAttention(ch, num_heads, batch_first=True)
-        self.out = zero_module(nn.Linear(ch, ch))
+        self.out = zero_module(nn.Linear(ch, ch)) # azzera i pesi della NN in attention
 
     def forward(self, x):
         B, C, H, W = x.shape
-        h = self.norm(x).flatten(2).transpose(1, 2)   # (B, H*W, C): one token per pixel
-        h, _ = self.attn(h, h, h, need_weights=False)
+        h = self.norm(x).flatten(2).transpose(1, 2)   # (B, H*W, C): Q,K,V devono avere dim. (B, X, Y)
+        h, _ = self.attn(h, h, h, need_weights=False) # attn ritorna calcolo (h) e pesi (_)
         h = self.out(h).transpose(1, 2).view(B, C, H, W)
         return x + h
 
@@ -188,6 +192,8 @@ class CrossAttention(nn.Module):
         context_mask: (B, L) bool, True on real tokens."""
         B, C, H, W = x.shape
         h = self.norm(x).flatten(2).transpose(1, 2)   # (B, H*W, C) queries
+        # la cross attention guarda come K,V gli embedding dei token di testo,
+        # come maschera (masked attention) diamo la maschera dei <pad>
         h, _ = self.attn(h, context, context, key_padding_mask=~context_mask, need_weights=False)
         h = self.out(h).transpose(1, 2).reshape(B, C, H, W)
         return x + h

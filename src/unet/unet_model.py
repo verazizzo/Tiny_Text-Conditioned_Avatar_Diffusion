@@ -74,7 +74,7 @@ class UNet(nn.Module):
                  num_res_blocks=CFG.num_res_blocks, attn_levels=CFG.attn_levels,
                  dropout=CFG.dropout, num_groups=CFG.num_groups,
                  context_dim=None, cross_attn_levels=CFG.cross_attn_levels):
-        super().__init__()
+        super().__init__() 
         time_dim = 4 * base
         self.time_mlp = TimeMLP(base, time_dim)
         block = lambda i, o: ResBlock(i, o, time_dim, dropout, num_groups)  # noqa: E731

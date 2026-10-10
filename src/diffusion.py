@@ -135,7 +135,7 @@ class GaussianDiffusion:
 
         # prende il vettore degli alpha per ogni t, elimina l'ultimo elemento, aggiunge 1 in testa
         alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
-        # 
+        # verranno utilizzati nel calcolo di x_t-1, presi dal paper Ho et al. 2020
         self.posterior_variance = (betas * (1 - alphas_cumprod_prev) / (1 - alphas_cumprod)).float()
         self.posterior_coef_x0 = (betas * alphas_cumprod_prev.sqrt() / (1 - alphas_cumprod)).float()
         self.posterior_coef_xt = ((1 - alphas_cumprod_prev) * alphas.sqrt() / (1 - alphas_cumprod)).float()
@@ -201,8 +201,8 @@ class GaussianDiffusion:
                 + extract(self.posterior_coef_xt, t, x_t.shape) * x_t)
         if t[0] == 0:
             return mean  # last step: no noise is added
-        noise = torch.randn(x_t.shape, generator=generator, device=x_t.device)
-        return mean + extract(self.posterior_variance, t, x_t.shape).sqrt() * noise
+        noise = torch.randn(x_t.shape, generator=generatxor, device=x_t.device)
+        return mean + extract(self.posterior_variance, t, x_t.shape).sqrt() * noise # Denoise(x_t, eps) + sigma*z
 
     @torch.no_grad()
     def sample(self, model, n, resolution, seed=None, device="cpu", **model_kwargs):
@@ -217,10 +217,13 @@ class GaussianDiffusion:
         was_training = model.training
         model.eval()
         start = time.perf_counter()
+
         x = torch.randn((n, 3, resolution, resolution), generator=generator, device=device)
         for step in reversed(range(self.T)):
             t = torch.full((n,), step, dtype=torch.long, device=device)
             x = self.p_sample(model, x, t, generator, **model_kwargs)
+
+        # metriche tempo esecuzione
         device_type = torch.device(device).type
         if device_type == "cuda":
             torch.cuda.synchronize()

@@ -104,9 +104,10 @@ class EncoderBlock(nn.Module):
         """x: (B, L, dim); mask: (B, L) bool, True on real tokens."""
         h = self.norm1(x)
         # key_padding_mask is True where a key must be IGNORED (the padding)
+        # Nota che h,h,h in self.attn sono Q, K, V ; ritorna output + pesi
         h, _ = self.attn(h, h, h, key_padding_mask=~mask, need_weights=False)
-        x = x + self.dropout(h)
-        return x + self.dropout(self.ff(self.norm2(x)))
+        x = x + self.dropout(h) # sommiamo all'input il tensore output di attention (h)
+        return x + self.dropout(self.ff(self.norm2(x))) # encoder = attention + ff
 
 
 class TextEncoder(nn.Module):
@@ -133,6 +134,7 @@ class TextEncoder(nn.Module):
         for block in self.blocks:
             x = block(x, mask)
         tokens = self.norm(x)
+        # poichè tokens ha dim. (B,L,dim) e la mask (B,L), portiamo mask a (B,L,1)
         weights = mask.unsqueeze(-1).to(tokens.dtype)
         pooled = (tokens * weights).sum(1) / weights.sum(1).clamp(min=1)
         return tokens, pooled
