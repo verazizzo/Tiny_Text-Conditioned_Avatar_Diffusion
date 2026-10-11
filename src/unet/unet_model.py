@@ -85,32 +85,34 @@ class UNet(nn.Module):
             return layers
 
         # Global text path: pooled text vector -> time embedding
+        # context_dim = 128, time_dim = 256
         self.text_to_time = nn.Linear(context_dim, time_dim) if context_dim is not None else None
 
         self.stem = nn.Conv2d(in_ch, base, 3, padding=1)
 
         # Encoder. skip_chs records the channels of every feature map saved for
-        # the decoder (stem output + each ResBlock + each Downsample).
+        # the decoder (stem output + each ResBlock + each Downsample)
         self.down = nn.ModuleList()
-        skip_chs = [base]
+        skip_chs = [base] # [64]
         ch = base
-        n_levels = len(channel_mult)
-        for level, mult in enumerate(channel_mult):
+        n_levels = len(channel_mult) # channel_mult = (x,y,z) => len=3
+        # enumerate(channel_mult) = es. (0,1), (1,2), (2,2)
+        for level, mult in enumerate(channel_mult): # iteriamo i livelli n_levels
             out = base * mult
             for _ in range(num_res_blocks):
                 self.down.append(nn.ModuleList([ResBlock(ch, out, time_dim, dropout, num_groups)]
                                                + attn(out, level)))
-                ch = out
+                ch = out # ora il num. di canali di ingresso diventa = il num. di canali in uscita
                 skip_chs.append(ch)
-            if level < n_levels - 1:
+            if level < n_levels - 1: # se NON siamo all'ultimo livello facciamo downsample
                 self.down.append(Downsample(ch))
                 skip_chs.append(ch)
 
         self.mid = nn.ModuleList([ResBlock(ch, ch, time_dim, dropout, num_groups)] + attn(ch, None)
                                  + [ResBlock(ch, ch, time_dim, dropout, num_groups)])
 
-        # Decoder: one extra ResBlock per level, so that every saved feature
-        # map is consumed exactly once.
+        # Decoder: one extra ResBlock per level, perchè ogni downsample passa una skip connection, 
+        # gestita da resblock (gli upsample sono a parte, vedi schema)
         self.up = nn.ModuleList()
         for level, mult in reversed(list(enumerate(channel_mult))):
             out = base * mult
@@ -118,11 +120,10 @@ class UNet(nn.Module):
                 self.up.append(nn.ModuleList([ResBlock(ch + skip_chs.pop(), out, time_dim, dropout, num_groups)]
                                              + attn(out, level)))
                 ch = out
-            if level > 0:
+            if level > 0: # non facciamo upsample nell'ultimo layer, nota che i layer decrescono 
                 self.up.append(Upsample(ch))
 
-        self.out = nn.Sequential(nn.GroupNorm(num_groups, ch), nn.SiLU(),
-                                 zero_module(nn.Conv2d(ch, in_ch, 3, padding=1)))
+        self.out = nn.Sequential(nn.GroupNorm(num_groups, ch), nn.SiLU(), zero_module(nn.Conv2d(ch, in_ch, 3, padding=1)))
 
     def forward(self, x, t, context=None, context_mask=None, pooled=None):
         """x: (B, 3, H, W) noisy images x_t; t: (B,) long timesteps.
@@ -136,14 +137,20 @@ class UNet(nn.Module):
         cond = (context, context_mask)
 
         h = self.stem(x)
-        skips = [h]
-        for layer in self.down:
-            h = layer(h) if isinstance(layer, Downsample) else self._run(layer, h, temb, cond)
+        skips = [h] # accumuliamo le skip connection
+        for layer in self.down: # self.down è la lista di tutti i blocchi dell'encoder
+            # eseguimo layer(h) se siamo in downsample, altrimenti:
+            # se siamo in resblock, allora layer(h, temb)
+            # se siamo in crossAttention, allora layer(h, *cond)
+            if isinstance(layer, Downsample):
+                h = layer(h)
+            else: 
+                h = self._run(layer, h, temb, cond)
             skips.append(h)
 
-        h = self._run(self.mid, h, temb, cond)
+        h = self._run(self.mid, h, temb, cond) # self.mid è la lista di tutti i blocchi del middle layer
 
-        for layer in self.up:
+        for layer in self.up: # self.up è la lista di tutti i blocchi del decoder
             if isinstance(layer, Upsample):
                 h = layer(h)
             else:
@@ -154,7 +161,7 @@ class UNet(nn.Module):
     @staticmethod
     def _run(layers, h, temb, cond):
         """Run a list of ResBlock / SelfAttention / CrossAttention in sequence."""
-        for layer in layers:
+        for layer in layers: # nota che self.down e self.up passano un solo layer; self.mid li passa tutti
             if isinstance(layer, ResBlock):
                 h = layer(h, temb)
             elif isinstance(layer, CrossAttention):
@@ -179,14 +186,14 @@ class TextConditionedUNet(nn.Module):
         super().__init__()
         self.text_encoder = text_encoder
         self.unet = unet
-        self.p_uncond = p_uncond
+        self.p_uncond = p_uncond # per fare CFG
 
     @staticmethod
     def null_prompt(batch_size, length, device):
         """Tokenized empty caption [<bos>, <eos>, <pad>, ...]: the "no text" condition."""
         ids = torch.full((batch_size, length), PAD, dtype=torch.long, device=device)
         ids[:, 0], ids[:, 1] = BOS, EOS
-        return ids, ids != PAD
+        return ids, ids != PAD # ritorna ids e mask
 
     def _eps(self, x, t, ids, mask):
         tokens, pooled = self.text_encoder(ids, mask)
@@ -202,10 +209,15 @@ class TextConditionedUNet(nn.Module):
         """
         null_ids, null_mask = self.null_prompt(*ids.shape, ids.device)
         if self.training and self.p_uncond > 0:
-            drop = (torch.rand(ids.shape[0], device=ids.device) < self.p_uncond)[:, None]
+            # nota che ids.shape[0] = dimensione batch
+            # drop crea una lista di True/False di forma (B, 1)
+            drop = (torch.rand(ids.shape[0], device=ids.device) < self.p_uncond)[:, None] # [:,None] aggiunge dimensione
+            # come un if: se drop[i]=False => ids[i], mask[i] ; altrimenti null_ids, null_mask
             ids, mask = torch.where(drop, null_ids, ids), torch.where(drop, null_mask, mask)
         if guidance_scale == 1.0:
             return self._eps(x, t, ids, mask)
+        # eps_text = [x, t, ids, mask] ; eps_null = [x, t, null_ids, null_mask] 
+        # nota che concateniamo a coppie e poi dividiamo in due, per chiamare una sola volta la U-Net
         eps_text, eps_null = self._eps(torch.cat([x, x]), torch.cat([t, t]),
                                        torch.cat([ids, null_ids]), torch.cat([mask, null_mask])).chunk(2)
         return eps_null + guidance_scale * (eps_text - eps_null)

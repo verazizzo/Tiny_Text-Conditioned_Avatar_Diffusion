@@ -201,7 +201,7 @@ class GaussianDiffusion:
                 + extract(self.posterior_coef_xt, t, x_t.shape) * x_t)
         if t[0] == 0:
             return mean  # last step: no noise is added
-        noise = torch.randn(x_t.shape, generator=generatxor, device=x_t.device)
+        noise = torch.randn(x_t.shape, generator=generator, device=x_t.device)
         return mean + extract(self.posterior_variance, t, x_t.shape).sqrt() * noise # Denoise(x_t, eps) + sigma*z
 
     @torch.no_grad()
