@@ -77,6 +77,8 @@ class UNet(nn.Module):
         super().__init__() 
         time_dim = 4 * base
         self.time_mlp = TimeMLP(base, time_dim)
+        # la lambda ci evita di dover inserire prossimamente i parametri dopo (i, o) nelle chiamate
+        # il commento affianco 
         block = lambda i, o: ResBlock(i, o, time_dim, dropout, num_groups)  # noqa: E731
 
         def attn(c, level):
