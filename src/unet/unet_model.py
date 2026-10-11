@@ -77,10 +77,6 @@ class UNet(nn.Module):
         super().__init__() 
         time_dim = 4 * base
         self.time_mlp = TimeMLP(base, time_dim)
-        # la lambda ci evita di dover inserire prossimamente i parametri dopo (i, o) nelle chiamate
-        # il commento affianco 
-        block = lambda i, o: ResBlock(i, o, time_dim, dropout, num_groups)  # noqa: E731
-
         def attn(c, level):
             """Attention layers placed after a ResBlock of `level` (None = middle block)."""
             layers = [SelfAttention(c, num_groups)] if level is None or level in attn_levels else []
@@ -102,14 +98,16 @@ class UNet(nn.Module):
         for level, mult in enumerate(channel_mult):
             out = base * mult
             for _ in range(num_res_blocks):
-                self.down.append(nn.ModuleList([block(ch, out)] + attn(out, level)))
+                self.down.append(nn.ModuleList([ResBlock(ch, out, time_dim, dropout, num_groups)]
+                                               + attn(out, level)))
                 ch = out
                 skip_chs.append(ch)
             if level < n_levels - 1:
                 self.down.append(Downsample(ch))
                 skip_chs.append(ch)
 
-        self.mid = nn.ModuleList([block(ch, ch)] + attn(ch, None) + [block(ch, ch)])
+        self.mid = nn.ModuleList([ResBlock(ch, ch, time_dim, dropout, num_groups)] + attn(ch, None)
+                                 + [ResBlock(ch, ch, time_dim, dropout, num_groups)])
 
         # Decoder: one extra ResBlock per level, so that every saved feature
         # map is consumed exactly once.
@@ -117,7 +115,8 @@ class UNet(nn.Module):
         for level, mult in reversed(list(enumerate(channel_mult))):
             out = base * mult
             for _ in range(num_res_blocks + 1):
-                self.up.append(nn.ModuleList([block(ch + skip_chs.pop(), out)] + attn(out, level)))
+                self.up.append(nn.ModuleList([ResBlock(ch + skip_chs.pop(), out, time_dim, dropout, num_groups)]
+                                             + attn(out, level)))
                 ch = out
             if level > 0:
                 self.up.append(Upsample(ch))
