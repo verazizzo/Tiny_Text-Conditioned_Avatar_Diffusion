@@ -1,0 +1,125 @@
+Loaded checkpoints/cond_channels_124/100k/64px/best.pt (step 88000, 64x64, cosine schedule T=1000, 19,470,531 parameters) on mps
+Guidance scale 3 (val)
+FID/KID at a common n = 1000 (sizes: test 1000, ood 1000)
+/Users/alessio/Desktop/Tiny_Text-Conditioned_Avatar_Diffusion/venv/lib/python3.14/site-packages/torchmetrics/utilities/prints.py:43: UserWarning: Metric `Kernel Inception Distance` will save all extracted features in buffer. For large datasets this may lead to large memory footprint.
+  warnings.warn(*args, **kwargs)
+Conditional samples: test, 1000 captions, guidance 3
+  64/1000 images (994.9s)
+  128/1000 images (994.1s)
+  192/1000 images (994.0s)
+  256/1000 images (994.1s)
+  320/1000 images (994.0s)
+  384/1000 images (994.0s)
+  448/1000 images (994.1s)
+  512/1000 images (994.1s)
+  576/1000 images (994.2s)
+  640/1000 images (994.0s)
+  704/1000 images (993.9s)
+  768/1000 images (994.0s)
+  832/1000 images (993.9s)
+  896/1000 images (993.9s)
+  960/1000 images (993.9s)
+  1000/1000 images (622.6s)
+Conditional samples: ood, 1000 captions, guidance 3
+  64/1000 images (995.2s)
+  128/1000 images (994.1s)
+  192/1000 images (994.1s)
+  256/1000 images (994.1s)
+  320/1000 images (994.1s)
+  384/1000 images (994.1s)
+  448/1000 images (994.1s)
+  512/1000 images (994.1s)
+  576/1000 images (994.2s)
+  640/1000 images (994.1s)
+  704/1000 images (994.1s)
+  768/1000 images (994.1s)
+  832/1000 images (994.1s)
+  896/1000 images (995.8s)
+  960/1000 images (1248.9s)
+  1000/1000 images (1962.0s)
+Unconditional samples: 1000
+  64/1000 images (419.4s)
+  128/1000 images (410.9s)
+  192/1000 images (410.8s)
+  256/1000 images (410.9s)
+  320/1000 images (410.9s)
+  384/1000 images (410.8s)
+  448/1000 images (410.8s)
+  512/1000 images (410.8s)
+  576/1000 images (410.8s)
+  640/1000 images (410.8s)
+  704/1000 images (410.8s)
+  768/1000 images (410.8s)
+  832/1000 images (410.8s)
+  896/1000 images (410.8s)
+  960/1000 images (410.9s)
+  1000/1000 images (259.9s)
+
+## Image quality (Inception-v3 features, torchmetrics)
+
+All rows at the same n = 1000 (test subsampled to the OOD size, seed 123): test and OOD are comparable.
+
+| model | split | n | FID | KID (x1e3) |
+|---|---|---|---|---|
+| reference | test | 1000 | 12.13 | 0.05 +- 1.25 |
+| reference | ood | 1000 | 32.49 | 13.49 +- 2.28 |
+| cond | test | 1000 | 7.01 | -0.09 +- 1.10 |
+| cond | ood | 1000 | 8.87 | 0.07 +- 0.95 |
+| uncond | test | 1000 | 12.42 | 0.19 +- 1.02 |
+| uncond | ood | 1000 | 31.28 | 13.24 +- 2.69 |
+
+### Test at its full n (NOT comparable with OOD: FID is biased by n)
+
+| model | split | n | FID | KID (x1e3) |
+|---|---|---|---|---|
+
+## Diversity across 8 seeds (mean pairwise distance)
+
+| set | LPIPS | pixel RMS |
+|---|---|---|
+| cond, test prompts | 0.0267 | 0.0751 |
+| cond, ood prompts | 0.0580 | 0.1736 |
+| random real test images | 0.2286 | 0.4000 |
+
+## Conditioning: attribute accuracy (attribute classifier trained from scratch)
+
+| model | split | n | mean | exact match | hair | hair_color | face_color | face_shape | eye_color | glasses | glasses_color | facial_hair |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| real (ceiling) | test | 1000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| real (ceiling) | ood | 1000 | 0.998 | 0.980 | 1.000 | 1.000 | 0.999 | 1.000 | 1.000 | 0.981 | 1.000 | 1.000 |
+| cond | test | 1000 | 0.950 | 0.832 | 0.999 | 0.882 | 0.964 | 0.990 | 0.904 | 0.990 | 0.881 | 0.994 |
+| cond | ood | 1000 | 0.907 | 0.686 | 0.996 | 0.757 | 0.987 | 0.975 | 0.900 | 0.956 | 0.688 | 0.994 |
+| uncond (floor) | test | 1000 | 0.161 | 0.000 | 0.015 | 0.105 | 0.098 | 0.146 | 0.210 | 0.284 | 0.152 | 0.280 |
+| uncond (floor) | ood | 1000 | 0.155 | 0.000 | 0.009 | 0.108 | 0.085 | 0.132 | 0.180 | 0.290 | 0.141 | 0.295 |
+
+### Held-out pairs (OOD captions, images where both attributes are visible)
+
+| model | pair | n | both right | first right | second right |
+|---|---|---|---|---|---|
+| real (ceiling) | pale face_color + black hair_color | 307 | 1.000 | 1.000 | 1.000 |
+| real (ceiling) | round glasses glasses + red glasses_color | 210 | 0.914 | 0.914 | 1.000 |
+| real (ceiling) | red hair_color + green eye_color | 488 | 1.000 | 1.000 | 1.000 |
+| cond | pale face_color + black hair_color | 307 | 0.765 | 1.000 | 0.765 |
+| cond | round glasses glasses + red glasses_color | 210 | 0.571 | 0.824 | 0.738 |
+| cond | red hair_color + green eye_color | 488 | 0.754 | 0.760 | 0.988 |
+| uncond (floor) | pale face_color + black hair_color | 307 | 0.007 | 0.078 | 0.134 |
+| uncond (floor) | round glasses glasses + red glasses_color | 210 | 0.000 | 0.048 | 0.100 |
+| uncond (floor) | red hair_color + green eye_color | 488 | 0.008 | 0.105 | 0.145 |
+
+## Cost (T = 1000 steps, mps)
+
+| model | parameters | checkpoint (MiB) | n | seconds | s/image | peak memory (MiB) |
+|---|---|---|---|---|---|---|
+| cond | 19,470,531 | 297.7 | 1 | 61.5 | 61.500 | n/a |
+| cond | 19,470,531 | 297.7 | 64 | 2516.6 | 39.321 | n/a |
+| uncond | 16,826,947 | 257.2 | 1 | 14.4 | 14.447 | n/a |
+| uncond | 16,826,947 | 257.2 | 64 | 423.9 | 6.623 | n/a |
+
+### Training cost (training_cost.json of each run, src/training.py)
+
+| model | device | steps (timed) | training h | wall-clock h | steps/s | images/s | peak memory allocated / reserved (MiB) |
+|---|---|---|---|---|---|---|---|
+| cond | NVIDIA RTX PRO 6000 Blackwell Server Edition | 92000 (92000) | 7.12 | 8.47 | 3.59 | 230 | 7366 / 8104 |
+| uncond | Tesla T4 | 74000 (74000) | 11.19 | 12.30 | 1.84 | 118 | 6328 / 6914 |
+
+Results -> results/eval_100k_64px.json / .md

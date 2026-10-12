@@ -65,26 +65,29 @@ def main():
     set_seed()
     device = get_device()
     rows = load_captions()
-    val_idx = load_split(rows)["val"][:args.n_val]
+    val_idx = load_split(rows)["val"][:args.n_val] # taglia i primi 500 indici
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
     step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
     cache, fig = sample_names(args.ckpt, step)
-    real = load_real_images(resolution, val_idx)
+    real = load_real_images(resolution, val_idx) # carica val_idx immagini preprocessate
     captions = [rows[i]["caption"] for i in val_idx]
-    prompts = captions[:args.n_prompts]
+    prompts = captions[:args.n_prompts] # prende 4 prompt e per ognuno genera con 4 seed diversi
     lpips = LearnedPerceptualImagePatchSimilarity(net_type="alex", normalize=True).to(device).eval()
 
     candidates = []
     for w in guidances:
         print(f"Val samples: {len(val_idx)} captions, guidance {w:g}")
+        # gen = val_idx (500) immagini generate con forward diffusion
         gen = cached(f"{cache}_val_n{len(val_idx)}_w{w:g}",
                      lambda: sample_images(model, diffusion, resolution, device, len(val_idx), args.batch,
                                            tokenizer, captions, w), args.regenerate)
         suffix = f"_val_diversity_p{len(prompts)}_s{args.seeds}_w{w:g}"
+        # riceviamo le metriche di diversity sui 4 prompt x 4 seed
         per_prompt = evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, args.seeds, w,
                                         cache + suffix, fig + suffix, lpips, args.regenerate)
         candidates.append({"guidance": w, **quality(gen, real, device), "diversity": mean_of(per_prompt)})
 
+    # scegli il guidance (w) candidato con il KID più basso
     best = min(candidates, key=lambda c: c["kid"])
     results = {"ckpt": args.ckpt, "step": step, "resolution": resolution, "n_val": len(val_idx),
                "seeds": args.seeds, "n_prompts": len(prompts), "criterion": "lowest KID on val",

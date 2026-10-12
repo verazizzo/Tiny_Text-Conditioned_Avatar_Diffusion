@@ -91,9 +91,10 @@ class EMA:
     @torch.no_grad()
     def update(self, model):
         self.num_updates += 1
-        decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates))
+        decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates)) # parte da 0.1 e tende a 1 al crescere di num_updates
+        # ad ogni step aggiorna i parametri
         for ema_p, p in zip(self.model.parameters(), model.parameters()):
-            ema_p.lerp_(p, 1 - decay)
+            ema_p.lerp_(p, 1 - decay) # lerp = linear interpolation
         for ema_b, b in zip(self.model.buffers(), model.buffers()):
             ema_b.copy_(b)
 
@@ -291,10 +292,13 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     device = get_device()
     model.to(device).train()
     diffusion.to(device)
+    # EMA = Classe contenente la media mobile esp. dei parametri del modello:
+    # usato per migliori performance ed evaluation
     ema = EMA(model)
-    # AdamW [3]; lr 2e-4 and clip 1.0 are the values of [1]
     optimizer = torch.optim.AdamW(model.parameters(), lr=CFG.lr, weight_decay=CFG.weight_decay)
     use_amp = CFG.use_amp and device.type == "cuda"
+    # scaler serve SOLO su CUDA-> questa dimezza i float da 32 a 16 bit per efficienza:
+    # lo scaler ingrandisce e poi rimpicciolisce i gradienti per non annullarli se bassi
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, CFG.dataset_name,
@@ -303,6 +307,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     best_path = os.path.join(os.path.dirname(ckpt_path), "best.pt")
     val_history_path = os.path.join(os.path.dirname(ckpt_path), "val_history.csv")
     cost_path = os.path.join(os.path.dirname(ckpt_path), "training_cost.json")
+
     step, history, val, cost = 0, [], ValTracker(), {}
     load_path = ckpt_path
     if resume and os.path.exists(load_path):
@@ -341,7 +346,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         batches = infinite(loader)
         while step < steps:
             step_start = time.perf_counter()
-            images, _, ids, mask, _ = next(batches)
+            images, _, ids, mask, _ = next(batches) # ignora labels, captions
             images = images.to(device)
             if prepare_batch is not None:
                 images = prepare_batch(images)
@@ -350,6 +355,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
             amp_context = torch.autocast("cuda", dtype=torch.float16) if use_amp else nullcontext()
             with amp_context:
                 loss = diffusion.training_loss(model, images, **model_kwargs)
+                
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
@@ -368,6 +374,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                 save_history(history_path, history)
                 print(f"step {step:6d}  loss {mean:.4f}  {(time.perf_counter() - start) / len(running):.3f}s/step")
                 running, start = [], time.perf_counter()
+                
             # Validation before the checkpoint, so that last.pt contains it
             is_best, stop = False, False
             if val_batches is not None and (step % val_every == 0 or step == steps):
