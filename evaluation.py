@@ -21,7 +21,8 @@ Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
    - FID (Heusel et al. 2017): Frechet distance between Gaussians fitted to the
      real and generated features. With fewer images (~1000) than features
      (2048) the covariance estimate is rank-deficient and FID is biased upwards,
-     the more the smaller n: FID values are compared only at equal n.
+     the more the smaller n: FID values are compared only at equal n. By default
+     --n-samples covers the whole OOD split (3195 on 100k, above 2048).
    - Common n: every row of the main table (reference, cond, uncond; test and
      OOD) uses the same n_fid = min(test, OOD) images (after --n-samples), so
      the test-vs-OOD gap is not an artefact of the sample size. The larger split
@@ -31,7 +32,9 @@ Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
      The test at its full n is reported apart ("quality_full_n") and must not
      be compared with OOD.
    - KID (Binkowski et al. 2018): unbiased MMD^2 with the polynomial kernel
-     (x.y / d + 1)^3, averaged over random subsets (mean +- std); the more
+     (x.y / d + 1)^3, averaged over 50 random subsets of min(1000, n/2) images
+     (mean +- std; the std is the spread of one subset estimate, it depends on
+     the subset size, not on n, and is not the standard error of the mean); the more
      reliable of the two at our sample sizes. Generated image i and real image i
      share the caption, so they are not independent as the estimator assumes.
      torchmetrics draws the real and generated subsets with two independent
@@ -119,7 +122,16 @@ from utils.build_legend import legend_name, load_captions, load_legend
 RESULTS_DIR = "results"
 FIGURES_DIR = os.path.join(CFG.figures_dir, "eval", CFG.dataset_name)
 KID_SUBSETS = 50
-KID_SUBSET_SIZE = 100
+# Subset size m = min(KID_SUBSET_SIZE, n // 2), as torch-fidelity's default 1000. Each subset
+# estimate uses only its m x m pairs and its std (the reported +-) falls roughly as 1/m, not
+# with n: at m = 100 it hid the cond-vs-uncond gap on the test. m <= n/2 keeps the subsets
+# different (at m = n all 50 are the same set and the std is 0).
+KID_SUBSET_SIZE = 1000
+# Default --n-samples: the whole OOD split (it sets the common n of the main table, so more
+# test images would only feed quality_full_n), but at least this many: 1000 on 10k (OOD 459,
+# test 954 at full n), 3195 on 100k (n > 2048 Inception features: FID out of the
+# rank-deficient regime).
+MIN_N_SAMPLES = 1000
 METRIC_BATCH = 200
 
 
@@ -230,6 +242,10 @@ def update(metric, images, real, device):
         metric.update(images[s:s + METRIC_BATCH].to(device), real=real)
 
 
+def kid_subset_size(n):
+    return min(KID_SUBSET_SIZE, n // 2)
+
+
 def quality(gen, real, device):
     """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
     assert len(gen) == len(real), f"quality() needs sets of equal size, got {len(gen)} and {len(real)}"
@@ -237,12 +253,13 @@ def quality(gen, real, device):
     # MPS does not support float64 (used internally by FID/KID for the covariance and the kernel)
     metric_device = torch.device("cpu") if device.type == "mps" else device
     fid = FrechetInceptionDistance(feature=2048).to(metric_device)
-    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=min(KID_SUBSET_SIZE, n)).to(metric_device)
+    kid = KernelInceptionDistance(subsets=KID_SUBSETS, subset_size=kid_subset_size(n)).to(metric_device)
     for metric in (fid, kid):
         update(metric, real, True, metric_device)
         update(metric, gen, False, metric_device)
     kid_mean, kid_std = kid.compute()
-    return {"n": n, "fid": fid.compute().item(), "kid": kid_mean.item(), "kid_std": kid_std.item()}
+    return {"n": n, "fid": fid.compute().item(), "kid": kid_mean.item(), "kid_std": kid_std.item(),
+            "kid_subset_size": kid_subset_size(n)}
 
 
 # ---------------------------------------------------------------- diversity
@@ -401,7 +418,8 @@ def main():
     parser.add_argument("--guidance", type=float, default=None,
                         help="CFG weight w (1 = none); default: chosen on val by tune_guidance.py, "
                              "else CFG.guidance_scale")
-    parser.add_argument("--n-samples", type=int, default=1000, help="max generated images per split")
+    parser.add_argument("--n-samples", type=int, default=None,
+                        help=f"max generated images per split (default: the OOD size, at least {MIN_N_SAMPLES})")
     parser.add_argument("--batch", type=int, default=64,
                         help="sampling batch size (64 at 64px with guidance needs ~2 GB of GPU memory)")
     parser.add_argument("--n-prompts", type=int, default=4, help="diversity prompts per split (test, ood)")
@@ -431,6 +449,8 @@ def main():
     w = f"w{args.guidance:g}"
     cache, fig = sample_names(args.ckpt, step)
 
+    if args.n_samples is None:
+        args.n_samples = max(MIN_N_SAMPLES, len(splits["ood"]))
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
     real = {name: load_real_images(resolution, idx, rows) for name, idx in eval_idx.items()}
     # FID/KID at one common n: the larger split is subsampled once (fixed seed); the same
