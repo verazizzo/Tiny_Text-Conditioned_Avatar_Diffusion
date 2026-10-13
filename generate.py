@@ -64,9 +64,11 @@ def load_model(ckpt_path=CKPT_PATH, device=None):
                                 f"Active dataset: {CFG.dataset_name}.")
     device = device or get_device()
     tokenizer = WordTokenizer.load()
-    model = TextConditionedUNet(TextEncoder(len(tokenizer), tokenizer.max_len),
-                                UNet(context_dim=CFG.text_dim))
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    # The pooled-text path is absent in the "no pooled" ablation: read it from the weights
+    use_pooled = "unet.text_to_time.weight" in ckpt["ema"]
+    model = TextConditionedUNet(TextEncoder(len(tokenizer), tokenizer.max_len),
+                                UNet(context_dim=CFG.text_dim, use_pooled=use_pooled))
     model.load_state_dict(ckpt["ema"])  # EMA weights: the ones used for sampling
     model.to(device).eval()
 
@@ -79,7 +81,7 @@ def load_model(ckpt_path=CKPT_PATH, device=None):
               f"current CFG has {tuple(CFG.normalize_range)}: displayed colors will be wrong")
     print(f"Loaded {ckpt_path} (step {ckpt['step']}, {resolution}x{resolution}, "
           f"{cfg['beta_schedule']} schedule T={cfg['diffusion_steps']}, "
-          f"{model.count_parameters():,} parameters) on {device}")
+          f"{model.count_parameters():,} parameters{'' if use_pooled else ', no pooled text'}) on {device}")
     return model, tokenizer, diffusion, resolution, device
 
 
