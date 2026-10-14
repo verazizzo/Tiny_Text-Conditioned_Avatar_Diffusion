@@ -155,14 +155,17 @@ def resolve_guidance(cli_value, resolution, ckpt_path, step, tag=""):
 def load_real_images(resolution, indices, rows=None):
     """Real images as uint8 (N, 3, H, W), from the preprocessed cache at the checkpoint resolution
     (checked against the current preprocessing parameters and captions.csv rows)."""
-    images = load_preprocessed_images(rows, resolution)[np.asarray(indices)]  # (N, H, W, 3), order of `indices`
+    images = load_preprocessed_images(rows, resolution)[np.asarray(indices)] # seleziona solo gli indici passati
+    # mettili in memoria contigua, converti npy -> tensori, NHWC -> NCHW, rimetti in memoria contigua
     return torch.from_numpy(np.ascontiguousarray(images)).permute(0, 3, 1, 2).contiguous()
 
 
 def to_uint8(x):
     """float (N, 3, H, W) in CFG.normalize_range -> uint8 (N, 3, H, W)."""
     low, high = CFG.normalize_range
-    return (((x - low) / (high - low)).clamp(0, 1) * 255).round().byte().cpu()
+    # minmax in [-1, 1], taglia al di fuori di [0,-1], *255
+    # il clamp*255 serve quando restituiamo le immagini in uint8
+    return (((x - low) / (high - low)).clamp(0, 1) * 255).round().byte().cpu() 
 
 
 def to_float(x):
@@ -232,6 +235,7 @@ def update(metric, images, real, device):
 
 def quality(gen, real, device):
     """FID and KID between two sets of the same size n. gen, real: uint8 (N, 3, H, W)."""
+    # assertion error: se condizione vera continua sotto, altrimenti lancia errore a destra
     assert len(gen) == len(real), f"quality() needs sets of equal size, got {len(gen)} and {len(real)}"
     n = len(gen)
     # MPS does not support float64 (used internally by FID/KID for the covariance and the kernel)
@@ -248,14 +252,17 @@ def quality(gen, real, device):
 # ---------------------------------------------------------------- diversity
 
 def group_diversity(images, lpips, device):
-    """Mean pairwise LPIPS and RMS pixel distance of a group of uint8 images (S, 3, H, W)."""
+    """Mean pairwise LPIPS and RMS pixel distance of a group of given uint8 images (S, 3, H, W)."""
     x = to_float(images).to(device)
-    pairs = torch.triu_indices(len(x), len(x), 1)
+    # sfrutta matrice triangolare superiore per prendere indici a coppie
+    pairs = torch.triu_indices(len(x), len(x), 1) # offset 1 non prende diagonale principale
+    # pairs è due array: [[righe], [colonne]], dove indici uguali -> coppie
     rms = (x[pairs[0]] - x[pairs[1]]).pow(2).flatten(1).mean(1).sqrt().mean().item()
     x01 = images.float().to(device) / 255  # LPIPS with normalize=True expects [0, 1]
-    if x01.shape[-1] < 64:
-        x01 = F.interpolate(x01, size=64, mode="nearest")
+    if x01.shape[-1] < 64: # controlla risoluzione guardando W
+        x01 = F.interpolate(x01, size=64, mode="nearest") # se <64 ingrandisci con interpolazione
     with torch.no_grad():
+        # calcola la metrica LPIPS per ogni 'pairs' possibile (i,j)
         values = [lpips(x01[i:i + 1], x01[j:j + 1]).item() for i, j in pairs.T.tolist()]
     return {"lpips": float(np.mean(values)), "pixel_rms": rms}
 
@@ -264,16 +271,25 @@ def pick_prompts(rows, splits, n):
     """n test captions and n OOD captions; the OOD ones go round-robin over the held-out pairs
     (an image is in the pool of a pair only if the pair is visible, i.e. captioned)."""
     legend = load_legend()
-    test = [rows[i]["caption"] for i in splits["test"][:n]]
-    pools = [[i for i in splits["ood"] if has_pair(rows[i], pair, legend)] for pair in CFG.heldout_pairs]
-    ood = [rows[pools[k % len(pools)][k // len(pools)]]["caption"]
-           for k in range(n) if k // len(pools) < len(pools[k % len(pools)])]
+    test = [rows[i]["caption"] for i in splits["test"][:n]] # prende n test captions
+    # pools = indici immagini OOD, è una lista contenente delle liste di indici con ogni coppia held-out
+    pools = [[i for i in splits["ood"] if has_pair(rows[i], pair, legend)] for pair in CFG.heldout_pairs] 
+    # prende n OOD captions
+    ood = [
+        # Estrae la caption dalla riga individuata tramite gli indici calcolati nei pool
+        rows[pools[k % len(pools)][k // len(pools)]]["caption"]
+        for k in range(n)  # Itera complessivamente per n volte (k da 0 a n-1)
+        if (
+            # Esegue solo se l'indice interno non supera la lunghezza del pool corrente
+            k // len(pools) < len(pools[k % len(pools)])
+        )  
+    ]
     return test, ood
 
 
 def evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, n_seeds, guidance,
                        cache_path, grid_name, lpips, regenerate):
-    """Sample every prompt with n_seeds seeds. Returns per-prompt diversity and saves a grid."""
+    """Sample every prompt with n_seeds seeds. Returns per-prompt diversity calling group_diversity() and saves a grid."""
     def make_all():
         groups = []
         for s in range(n_seeds):
@@ -429,15 +445,18 @@ def main():
     args.guidance, guidance_source = resolve_guidance(args.guidance, resolution, args.ckpt, step, args.tag)
     print(f"Guidance scale {args.guidance:g} ({guidance_source})")
     w = f"w{args.guidance:g}"
-    cache, fig = sample_names(args.ckpt, step)
+    cache, fig = sample_names(args.ckpt, step) # prefissi percorso cache, nome figura
 
+    # indici delle immagini divise in {nome_split: [indici]}
     eval_idx = {name: splits[name][:args.n_samples] for name in ("test", "ood")}
+    # prendiamo indici di eval_idx e li sostituiamo con immagini del datasets
     real = {name: load_real_images(resolution, idx, rows) for name, idx in eval_idx.items()}
-    # FID/KID at one common n: the larger split is subsampled once (fixed seed); the same
-    # positions index generated and real images, so the pairs (generated i, real i) are kept
-    n_fid = min(len(r) for r in real.values())
+
+    n_fid = min(len(r) for r in real.values()) # prendiamo la lunghezza minore di immagini tra test, ood
+    # crea per test e ood degli indici di img real, da 0 a n_fid
     fid_idx = {name: sorted(torch.randperm(len(r), generator=torch.Generator().manual_seed(CFG.seed))[:n_fid]
                             .tolist()) for name, r in real.items()}
+    
     print(f"FID/KID at a common n = {n_fid} (sizes: " + ", ".join(f"{k} {len(v)}" for k, v in real.items()) + ")")
     results = {
         "settings": {"resolution": resolution, "cond_ckpt": args.ckpt, "cond_step": step,
@@ -464,6 +483,7 @@ def main():
             print(f"Warning: classifier at {clf_res}px, model at {resolution}px: conditioning skipped")
             classifier = None
         else:
+            # targets è una matrice N x l_attributes con indici dei valori
             targets = make_targets(rows, legend, clf_names)
             results["settings"]["classifier_ckpt"] = clf_path
 
@@ -471,12 +491,12 @@ def main():
         """Attribute accuracy of images[k] vs the caption of eval_idx[split][k]."""
         if classifier is None:
             return
-        idx = eval_idx[split]
+        idx = eval_idx[split] # test, ood
         report = accuracy_report(predict(classifier, images[:len(idx)], torch.device("cpu")), targets[idx],
                                  [rows[i] for i in idx], CFG.heldout_pairs)
         for p in report["heldout_pairs"]:
-            p["label"] = pair_label(p["pair"], legend)
-        results["conditioning"].setdefault(label, {})[split] = report
+            p["label"] = pair_label(p["pair"], legend) # per ogni heldout_pair aggiungi label leggibile
+        results["conditioning"].setdefault(label, {})[split] = report # in caso label:{} non esista già
 
     for name, r in real.items():
         conditioning("real (ceiling)", r, name)
@@ -484,14 +504,17 @@ def main():
     def add_quality(label, gen, name):
         """FID/KID of gen[k] vs real[name][k]: at the common n (main table) and, for a split
         larger than n_fid, also at its full n (quality_full_n, not comparable across splits)."""
-        pos = fid_idx[name]
+        pos = fid_idx[name] # prende indici mischiati di un set (test, ood)
+        # calcoliamo con quality fid, kid per tutti gli indici in pos, poi metti in results
         results["quality"][label][name] = quality(gen[pos], real[name][pos], device)
-        if len(real[name]) > n_fid:
+        if len(real[name]) > n_fid: # se più immagini reali del subset scelto
+            # ricalcoliamo fid e kid con test/ood set estesi
             results["quality_full_n"][label][name] = quality(gen[:len(real[name])], real[name], device)
 
     # Reference: random real train images vs the real test / OOD images
     generator = torch.Generator().manual_seed(CFG.seed)
     for name, r in real.items():
+        # calcola FID, KID da len(r) immagini di train mischiate
         pick = torch.randperm(len(splits["train"]), generator=generator)[:len(r)].tolist()
         add_quality("reference", load_real_images(resolution, [splits["train"][i] for i in pick], rows), name)
 
@@ -510,11 +533,14 @@ def main():
     test_prompts, ood_prompts = pick_prompts(rows, splits, args.n_prompts)
     for name, prompts in (("test", test_prompts), ("ood", ood_prompts)):
         suffix = f"_diversity_{name}_p{len(prompts)}_s{args.seeds}_{w}"
+        # genera args.seeds immagini per prompts e calcola group_diversity()
         per_prompt = evaluate_diversity(model, tokenizer, diffusion, resolution, device, prompts, args.seeds,
                                         args.guidance, cache + suffix, fig + suffix, lpips, args.regenerate)
         results["diversity"][f"cond, {name} prompts"] = {"mean": mean_of(per_prompt), "per_prompt": per_prompt}
     groups = []
+    # Valuta diversità immagini reali casuali (metrica riferimento max)
     for _ in range(len(test_prompts) + len(ood_prompts)):
+        # per ogni immagine generiamo args.seeds immagini (solo test set)
         pick = torch.randperm(len(splits["test"]), generator=generator)[:args.seeds].tolist()
         groups.append(group_diversity(load_real_images(resolution, [splits["test"][i] for i in pick], rows),
                                       lpips, device))
@@ -530,8 +556,7 @@ def main():
         "sampling": [benchmark(model, diffusion, resolution, device, n, tokenizer, args.guidance)
                      for n in (1, args.batch)]}
 
-    # Unconditional baseline: one set of samples, compared with both real sets
-    # Explicit path, else dataset-specific path
+    # carica checkpoint default unconditioned
     candidates = [args.uncond_ckpt] if args.uncond_ckpt else [
         default_ckpt("uncond", resolution),
         os.path.join(CFG.checkpoints_dir, "uncond", f"{resolution}px", "last.pt"),
