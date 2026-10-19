@@ -25,7 +25,9 @@ paths bring the caption into the network:
   embedding, so the FiLM of every ResBlock also depends on the prompt (a
   cheap path for attributes that affect the whole image, such as colors).
   Source: GLIDE [4] (sec. 2.3), which adds the last text token to the time
-  embedding in the same way.
+  embedding in the same way. With use_pooled=False this path is removed and
+  cross-attention is the only conditioning (ablation run "cond_nopooled",
+  train.py --no-pooled).
 
 TextConditionedUNet wraps the text encoder and the U-Net in a single module
 (so EMA, optimizer and checkpoints cover both) and implements classifier-free
@@ -73,7 +75,7 @@ class UNet(nn.Module):
     def __init__(self, in_ch=3, base=CFG.base_channels, channel_mult=CFG.channel_mult,
                  num_res_blocks=CFG.num_res_blocks, attn_levels=CFG.attn_levels,
                  dropout=CFG.dropout, num_groups=CFG.num_groups,
-                 context_dim=None, cross_attn_levels=CFG.cross_attn_levels):
+                 context_dim=None, cross_attn_levels=CFG.cross_attn_levels, use_pooled=True):
         super().__init__() 
         time_dim = 4 * base
         self.time_mlp = TimeMLP(base, time_dim)
@@ -85,8 +87,8 @@ class UNet(nn.Module):
             return layers
 
         # Global text path: pooled text vector -> time embedding
-        # context_dim = 128, time_dim = 256
-        self.text_to_time = nn.Linear(context_dim, time_dim) if context_dim is not None else None
+        # context_dim = 128, time_dim = 256; use_pooled=False removes it (ablation)
+        self.text_to_time = nn.Linear(context_dim, time_dim) if context_dim is not None and use_pooled else None
 
         self.stem = nn.Conv2d(in_ch, base, 3, padding=1)
 
@@ -129,7 +131,8 @@ class UNet(nn.Module):
         """x: (B, 3, H, W) noisy images x_t; t: (B,) long timesteps.
         context: (B, L, context_dim) text tokens, context_mask: (B, L) bool
         (True on real tokens), pooled: (B, context_dim); all three are needed
-        when the network was built with context_dim, and ignored otherwise.
+        when the network was built with context_dim, and ignored otherwise
+        (pooled is also ignored when built with use_pooled=False).
         Returns the predicted noise, same shape as x."""
         temb = self.time_mlp(t)
         if self.text_to_time is not None:
