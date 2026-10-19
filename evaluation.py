@@ -537,7 +537,7 @@ def main():
         pick = torch.randperm(len(splits["train"]), generator=generator)[:len(r)].tolist()
         add_quality("reference", load_real_images(resolution, [splits["train"][i] for i in pick], rows), name)
 
-    # Conditional model: image i from the caption of real image i
+    # Conditional model: generate image i from the caption of real image i
     for name, idx in eval_idx.items():
         print(f"Conditional samples: {name}, {len(idx)} captions, guidance {args.guidance:g}")
         captions = [rows[i]["caption"] for i in idx]
