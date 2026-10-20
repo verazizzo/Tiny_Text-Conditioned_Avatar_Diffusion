@@ -56,7 +56,7 @@ def make_val_batches(loader, diffusion, conditional, seed=CFG.seed):
     t_all = t_all.clamp(max=diffusion.T - 1)[torch.randperm(n, generator=generator)]
 
     batches, start = [], 0
-    # Ritorna il batch stesso con t e rumore annessi ad ogni immagine
+    # Returns the batch itself with t and noise attached to each image
     for images, _, ids, mask, _ in loader:
         k = len(images)
         noise = torch.randn(images.shape, generator=generator)

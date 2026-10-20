@@ -42,15 +42,15 @@ def split_words(text):
 
 class WordTokenizer:
     def __init__(self, itos, max_len):
-        self.itos = list(itos) # integer-to-string (lista di token, con indice = id)
-        self.stoi = {w: i for i, w in enumerate(self.itos)} # string-to-integer (dizionario token:id)
+        self.itos = list(itos) # integer-to-string (list of tokens, with index = id)
+        self.stoi = {w: i for i, w in enumerate(self.itos)} # string-to-integer (dictionary token:id)
         self.max_len = max_len
 
     @classmethod
     def build(cls, train_captions):
-        """Build the vocabulary from the training captions only. Conta la frequenza 
-        di ogni parola nelle caption, calcola max_len e ritorna il WordTokenizer 
-        inizializzato con lista token + max_len"""
+        """Build the vocabulary from the training captions only. Count the frequency 
+        of each word in the captions, compute max_len and return the WordTokenizer 
+        created with the token list + max_len"""
         counts = Counter(w for c in train_captions for w in split_words(c))
         max_len = max(len(split_words(c)) for c in train_captions) + 2  # + <bos>, <eos>
         return cls(SPECIALS + sorted(counts), max_len), counts
@@ -74,7 +74,7 @@ class WordTokenizer:
         for i, text in enumerate(texts):
             seq = self.encode(text)
             ids[i, :len(seq)] = torch.tensor(seq)
-        # ritorna (ids, mask), dove mask è lunga max_len e contiene True (id) / False (padding)
+        # returns (ids, mask), where mask has length max_len and contains True (id) / False (padding)
         return ids, ids != PAD
 
     def decode(self, ids):
@@ -104,10 +104,10 @@ def build_tokenizer(rows, splits):
     only CHECKED (unknown words, truncation), never used to build the vocab.
     """
     tokenizer, counts = WordTokenizer.build([rows[i]["caption"] for i in splits["train"]])
-    tokenizer.save(counts=counts) # salva vocab.json
+    tokenizer.save(counts=counts) # save vocab.json
     print(f"Tokenizer: {len(tokenizer)} tokens ({len(SPECIALS)} special), "
           f"max_len={tokenizer.max_len} -> {VOCAB_PATH}")
-    # Salva vocab_coverage.json
+    # Save vocab_coverage.json
     with open(COVERAGE_PATH, "w") as f:
         json.dump(vocab_coverage(tokenizer, rows, splits), f, indent=2)
     print(f"Coverage per split (captions, unknown words, truncated) -> {COVERAGE_PATH}")
@@ -132,7 +132,7 @@ def vocab_coverage(tokenizer, rows, splits):
 def make_collate(tokenizer):
     """collate_fn for the DataLoader: stacks images/labels and tokenizes captions."""
     def collate(batch):
-        images, labels, captions = zip(*batch) # separa il batch in tre n-uple
-        ids, mask = tokenizer(list(captions)) # chiama __call__ di WordTokenizer
-        return torch.stack(images), torch.stack(labels), ids, mask, list(captions) # trasforma n-uple in tensori
+        images, labels, captions = zip(*batch) # split the batch into three tuples
+        ids, mask = tokenizer(list(captions)) # calls __call__ of WordTokenizer
+        return torch.stack(images), torch.stack(labels), ids, mask, list(captions) # turn the tuples into tensors
     return collate

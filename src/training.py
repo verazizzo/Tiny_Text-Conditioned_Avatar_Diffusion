@@ -91,8 +91,8 @@ class EMA:
     @torch.no_grad()
     def update(self, model):
         self.num_updates += 1
-        decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates)) # parte da 0.1 e tende a 1 al crescere di num_updates
-        # ad ogni step aggiorna i parametri
+        decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates)) # starts at 0.1 and goes towards 1 as num_updates grows
+        # at each step update the parameters
         for ema_p, p in zip(self.model.parameters(), model.parameters()):
             ema_p.lerp_(p, 1 - decay) # lerp = linear interpolation
         for ema_b, b in zip(self.model.buffers(), model.buffers()):
@@ -292,13 +292,13 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
     device = get_device()
     model.to(device).train()
     diffusion.to(device)
-    # EMA = Classe contenente la media mobile esp. dei parametri del modello:
-    # usato per migliori performance ed evaluation
+    # EMA = class holding the exp. moving average of the model parameters:
+    # used for better performance and evaluation
     ema = EMA(model)
     optimizer = torch.optim.AdamW(model.parameters(), lr=CFG.lr, weight_decay=CFG.weight_decay)
     use_amp = CFG.use_amp and device.type == "cuda"
-    # scaler serve SOLO su CUDA-> questa dimezza i float da 32 a 16 bit per efficienza:
-    # lo scaler ingrandisce e poi rimpicciolisce i gradienti per non annullarli se bassi
+    # scaler is needed ONLY on CUDA-> it halves the floats from 32 to 16 bit for efficiency:
+    # the scaler scales the gradients up and then down so that small ones do not become zero
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     ckpt_path = os.path.join(CFG.checkpoints_dir, run_name, CFG.dataset_name,
@@ -346,7 +346,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
         batches = infinite(loader)
         while step < steps:
             step_start = time.perf_counter()
-            images, _, ids, mask, _ = next(batches) # ignora labels, captions
+            images, _, ids, mask, _ = next(batches) # ignore labels, captions
             images = images.to(device)
             if prepare_batch is not None:
                 images = prepare_batch(images)

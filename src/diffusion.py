@@ -133,9 +133,9 @@ class GaussianDiffusion:
         # Source: eq. 6-7 of [1]; same quantities as posterior_variance,
         # posterior_mean_coef1/2 in GaussianDiffusion.__init__ of [1] and [2].
 
-        # prende il vettore degli alpha per ogni t, elimina l'ultimo elemento, aggiunge 1 in testa
+        # take the vector of alphas for each t, drop the last element, add 1 at the start
         alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
-        # verranno utilizzati nel calcolo di x_t-1, presi dal paper Ho et al. 2020
+        # they will be used to compute x_t-1, taken from the paper Ho et al. 2020
         self.posterior_variance = (betas * (1 - alphas_cumprod_prev) / (1 - alphas_cumprod)).float()
         self.posterior_coef_x0 = (betas * alphas_cumprod_prev.sqrt() / (1 - alphas_cumprod)).float()
         self.posterior_coef_xt = ((1 - alphas_cumprod_prev) * alphas.sqrt() / (1 - alphas_cumprod)).float()

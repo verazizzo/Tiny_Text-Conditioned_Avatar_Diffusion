@@ -61,10 +61,10 @@ def main():
 
     set_seed()
 
-    # Effettua il data loading, fa preprocessing (normalizzazione, sfondo, resize, conversione RGB), costruisce il tokenizer
+    # Does the data loading, the preprocessing (normalization, background, resize, RGB conversion), builds the tokenizer
     loaders, tokenizer = setup_data() 
-    # (!) tokenizer serve solo per vocab_size e max_len
-    # (!) loaders viene usata per estrarre: images, labels, ids, mask, captions
+    # (!) tokenizer is only needed for vocab_size and max_len
+    # (!) loaders is used to get: images, labels, ids, mask, captions
 
     # Intermediate forward-diffusion steps of one training image, for the report
     images, labels, ids, mask, captions = next(iter(loaders["train"]))

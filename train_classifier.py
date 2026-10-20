@@ -50,14 +50,14 @@ def main():
     rows = load_captions()
     splits = load_split(rows)
     legend = load_legend()
-    names = class_names(legend) # dizionario {attributo:[valori]}
+    names = class_names(legend) # dictionary {attribute:[values]}
     targets = make_targets(rows, legend, names)
-    # dizionario {split: (immagini, target)}
+    # dictionary {split: (images, target)}
     data = {name: (load_real_images(args.resolution, idx), targets[idx]) for name, idx in splits.items()}
 
     model = AttributeClassifier({a: len(n) for a, n in names.items()}).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs) # LR non lineare
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs) # non-linear LR
     print(f"Attribute classifier: {model.count_parameters():,} parameters, classes "
           + ", ".join(f"{a} {len(n)}" for a, n in names.items()))
 
@@ -81,7 +81,7 @@ def main():
             losses.append(loss.item())
         scheduler.step()
 
-        # selezioniamo i pesi con l'accuracy migliore in validation
+        # select the weights with the best validation accuracy
         x_val, y_val = data["val"]
         val = accuracy_report(predict(model, x_val, device), y_val)
         print(f"epoch {epoch:2d}  loss {np.mean(losses):.4f}  val mean acc {val['mean']:.4f}  "
@@ -95,7 +95,7 @@ def main():
     model.load_state_dict(torch.load(path, map_location=device, weights_only=False)["model"])
     results = {"ckpt": path, "parameters": model.count_parameters(),
                "classes": {a: len(n) for a, n in names.items()}, "splits": {}}
-    # iteriamo le split, e per ognuna calcoliamo l'accuracy report
+    # loop over the splits, and for each one compute the accuracy report
     for name in ("train", "val", "test", "ood"):
         x, y = data[name]
         results["splits"][name] = accuracy_report(predict(model, x, device), y,

@@ -69,35 +69,35 @@ def build_index():
     """Walk the dataset once and cache one row of attribute values per image."""
     os.makedirs(CFG.dataset_cache_dir, exist_ok=True)
     rows, n_variants = [], {}
-    # Scorre le sottocartelle del dataset e legge i csv
+    # Go through the dataset subfolders and read the csv files
     for sub in sorted(CFG.subfolders):
         folder = os.path.join(CFG.images_dir, sub)
-        # Itera ogni csv di ogni immagine
+        # Loop over each csv of each image
         for name in sorted(os.listdir(folder)):
             if not name.endswith(".csv"):
                 continue
-            # attrs = Dizionario chiave (nome_feature) - valore (tupla: valore per quest'avatar, varianti totali)
+            # attrs = Dictionary key (feature_name) - value (tuple: value for this avatar, total variants)
             attrs = read_attribute_csv(os.path.join(folder, name)) 
             # Controllo coerenza (k,n)
             for key, (_, n) in attrs.items():
-                n_variants.setdefault(key, n) # Inserisce (key, n) solo se vuoto, altrimenti non fa nulla
-                assert n_variants[key] == n, f"inconsistent n_variants for {key}" # Throw error se false
-            # Per ogni immagine crea una riga path + valore di ogni attributo
+                n_variants.setdefault(key, n) # Insert (key, n) only if empty, otherwise do nothing
+                assert n_variants[key] == n, f"inconsistent n_variants for {key}" # Throw error if false
+            # For each image create a row path + value of each attribute
             rows.append({"image": f"{sub}/{name[:-4]}.png", **{k: v for k, (v, _) in attrs.items()}})
 
     attributes = sorted(n_variants)
-    # Creazione del file attributes.csv con tutte le immagini + valori attributi
+    # Create the attributes.csv file with all images + attribute values
     with open(CFG.index_path, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["image"] + attributes)
         writer.writeheader()
         writer.writerows(rows)
-    # Creazione del file n_variants.json con attributi : numero di valori possibili
+    # Create the n_variants.json file with attributes : number of possible values
     with open(CFG.variants_path, "w") as f:
         json.dump(n_variants, f, indent=2, sort_keys=True)
     save_config()
 
     print(f"{len(rows)} images indexed -> {CFG.index_path}")
-    # Itera tutti gli attributi, poi controlla che ogni valore sia stato visto almeno una volta
+    # Loop over all the attributes, then check that each value was seen at least once
     for key in attributes:
         seen = {r[key] for r in rows}
         missing = sorted(set(range(n_variants[key])) - seen)
@@ -105,7 +105,7 @@ def build_index():
 
 
 def load_index():
-    """Itera e restituise le righe del csv (dopo il casting a int dei valori) + n_variants"""
+    """Loop and return the csv rows (after casting the values to int) + n_variants"""
     with open(CFG.index_path, newline="") as f:
         rows = list(csv.DictReader(f))
     for r in rows:
@@ -323,7 +323,7 @@ def check_legend(n_samples=5, verbose=False):
     names and a few sample captions.
     """
     rows, n_variants = load_index()
-    legend = load_legend() # Buildata prima del training
+    legend = load_legend() # Built before training
 
     errors = []
     for attr, n in n_variants.items():

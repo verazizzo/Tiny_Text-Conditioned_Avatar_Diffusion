@@ -60,7 +60,7 @@ def image_cache_meta(rows, resolution=CFG.resolution):
 def check_image_cache(rows, resolution=CFG.resolution):
     """None if the image cache at `resolution` matches the current parameters, else the reason."""
     cfg = replace(CFG, resolution=resolution)
-    # Controlla se già esiste images_px.npy
+    # Check if images_px.npy already exists
     if not os.path.exists(cfg.image_cache_path):
         return f"{cfg.image_cache_path} missing"
     if not os.path.exists(cfg.image_meta_path):
@@ -68,11 +68,11 @@ def check_image_cache(rows, resolution=CFG.resolution):
     with open(cfg.image_meta_path) as f:
         saved = json.load(f)
     current = image_cache_meta(rows, resolution)
-    # Controlla se i metadati cached sono gli stessi di quelli calcolati attuali (current)
+    # Check if the cached metadata are the same as the ones computed now (current)
     diff = [f"{k}: cached {saved.get(k)!r}, current {v!r}" for k, v in current.items() if saved.get(k) != v]
     if diff:
         return "image cache built with other parameters (" + "; ".join(diff) + ")"
-    # Controlla se images_px.npy è completo
+    # Check if images_px.npy is complete
     if len(np.load(cfg.image_cache_path, mmap_mode="r")) != len(rows):
         return f"{cfg.image_cache_path} incomplete"
     return None
@@ -85,13 +85,13 @@ def preprocess_images():
     """
     rows = load_captions()
     path = CFG.image_cache_path
-    reason = check_image_cache(rows) # Motivo per cui (ri)costruiamo images_px.npy
+    reason = check_image_cache(rows) # Reason why we (re)build images_px.npy
     if reason is None:
         print(f"Preprocessed images already in {path}, skipped")
         return
     print(f"Preprocessing images: {reason}")
 
-    # Crea tensori (N, H, W, C)
+    # Create tensors (N, H, W, C)
     images = np.empty((len(rows), CFG.resolution, CFG.resolution, 3), dtype=np.uint8)
     for i, row in enumerate(rows):
         images[i] = preprocess_image(os.path.join(CFG.images_dir, row["image"]))

@@ -104,17 +104,17 @@ class UNet(nn.Module):
             for _ in range(num_res_blocks):
                 self.down.append(nn.ModuleList([ResBlock(ch, out, time_dim, dropout, num_groups)]
                                                + attn(out, level)))
-                ch = out # ora il num. di canali di ingresso diventa = il num. di canali in uscita
+                ch = out # now the num. of input channels becomes = the num. of output channels
                 skip_chs.append(ch)
-            if level < n_levels - 1: # se NON siamo all'ultimo livello facciamo downsample
+            if level < n_levels - 1: # if we are NOT at the last level we downsample
                 self.down.append(Downsample(ch))
                 skip_chs.append(ch)
 
         self.mid = nn.ModuleList([ResBlock(ch, ch, time_dim, dropout, num_groups)] + attn(ch, None)
                                  + [ResBlock(ch, ch, time_dim, dropout, num_groups)])
 
-        # Decoder: one extra ResBlock per level, perchè ogni downsample passa una skip connection, 
-        # gestita da resblock (gli upsample sono a parte, vedi schema)
+        # Decoder: one extra ResBlock per level, because each downsample passes a skip connection, 
+        # handled by resblock (the upsamples are separate, see diagram)
         self.up = nn.ModuleList()
         for level, mult in reversed(list(enumerate(channel_mult))):
             out = base * mult
@@ -122,7 +122,7 @@ class UNet(nn.Module):
                 self.up.append(nn.ModuleList([ResBlock(ch + skip_chs.pop(), out, time_dim, dropout, num_groups)]
                                              + attn(out, level)))
                 ch = out
-            if level > 0: # non facciamo upsample nell'ultimo layer, nota che i layer decrescono 
+            if level > 0: # no upsample in the last layer, note that the layers go down 
                 self.up.append(Upsample(ch))
 
         self.out = nn.Sequential(nn.GroupNorm(num_groups, ch), nn.SiLU(), zero_module(nn.Conv2d(ch, in_ch, 3, padding=1)))
@@ -140,20 +140,20 @@ class UNet(nn.Module):
         cond = (context, context_mask)
 
         h = self.stem(x)
-        skips = [h] # accumuliamo le skip connection
-        for layer in self.down: # self.down è la lista di tutti i blocchi dell'encoder
-            # eseguimo layer(h) se siamo in downsample, altrimenti:
-            # se siamo in resblock, allora layer(h, temb)
-            # se siamo in crossAttention, allora layer(h, *cond)
+        skips = [h] # collect the skip connections
+        for layer in self.down: # self.down is the list of all the encoder blocks
+            # run layer(h) if we are in downsample, otherwise:
+            # if we are in resblock, then layer(h, temb)
+            # if we are in crossAttention, then layer(h, *cond)
             if isinstance(layer, Downsample):
                 h = layer(h)
             else: 
                 h = self._run(layer, h, temb, cond)
             skips.append(h)
 
-        h = self._run(self.mid, h, temb, cond) # self.mid è la lista di tutti i blocchi del middle layer
+        h = self._run(self.mid, h, temb, cond) # self.mid is the list of all the middle layer blocks
 
-        for layer in self.up: # self.up è la lista di tutti i blocchi del decoder
+        for layer in self.up: # self.up is the list of all the decoder blocks
             if isinstance(layer, Upsample):
                 h = layer(h)
             else:
@@ -164,7 +164,7 @@ class UNet(nn.Module):
     @staticmethod
     def _run(layers, h, temb, cond):
         """Run a list of ResBlock / SelfAttention / CrossAttention in sequence."""
-        for layer in layers: # nota che self.down e self.up passano un solo layer; self.mid li passa tutti
+        for layer in layers: # note that self.down and self.up pass a single layer; self.mid passes all of them
             if isinstance(layer, ResBlock):
                 h = layer(h, temb)
             elif isinstance(layer, CrossAttention):
@@ -189,14 +189,14 @@ class TextConditionedUNet(nn.Module):
         super().__init__()
         self.text_encoder = text_encoder
         self.unet = unet
-        self.p_uncond = p_uncond # per fare CFG
+        self.p_uncond = p_uncond # to do CFG
 
     @staticmethod
     def null_prompt(batch_size, length, device):
         """Tokenized empty caption [<bos>, <eos>, <pad>, ...]: the "no text" condition."""
         ids = torch.full((batch_size, length), PAD, dtype=torch.long, device=device)
         ids[:, 0], ids[:, 1] = BOS, EOS
-        return ids, ids != PAD # ritorna ids e mask
+        return ids, ids != PAD # returns ids and mask
 
     def _eps(self, x, t, ids, mask):
         tokens, pooled = self.text_encoder(ids, mask)
@@ -212,15 +212,15 @@ class TextConditionedUNet(nn.Module):
         """
         null_ids, null_mask = self.null_prompt(*ids.shape, ids.device)
         if self.training and self.p_uncond > 0:
-            # nota che ids.shape[0] = dimensione batch
-            # drop crea una lista di True/False di forma (B, 1)
+            # note that ids.shape[0] = batch size
+            # drop creates a list of True/False of shape (B, 1)
             drop = (torch.rand(ids.shape[0], device=ids.device) < self.p_uncond)[:, None] # [:,None] aggiunge dimensione
-            # come un if: se drop[i]=False => ids[i], mask[i] ; altrimenti null_ids, null_mask
+            # like an if: if drop[i]=False => ids[i], mask[i] ; otherwise null_ids, null_mask
             ids, mask = torch.where(drop, null_ids, ids), torch.where(drop, null_mask, mask)
         if guidance_scale == 1.0:
             return self._eps(x, t, ids, mask)
         # eps_text = [x, t, ids, mask] ; eps_null = [x, t, null_ids, null_mask] 
-        # nota che concateniamo a coppie e poi dividiamo in due, per chiamare una sola volta la U-Net
+        # note that we concatenate in pairs and then split in two, to call the U-Net only once
         eps_text, eps_null = self._eps(torch.cat([x, x]), torch.cat([t, t]),
                                        torch.cat([ids, null_ids]), torch.cat([mask, null_mask])).chunk(2)
         return eps_null + guidance_scale * (eps_text - eps_null)
