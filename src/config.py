@@ -22,7 +22,7 @@ class Config:
 
     # Image preprocessing (see src/preprocessing.py)
     background: str = "white"          # color the transparent background is composited on
-    resize_filter: str = "box"         # PIL filter used to downscale 500x500 -> resolution
+    resize_filter: str = "box"         # filter used to downscale 500x500 -> resolution
     normalize_range: tuple = (-1, 1)   # pixel range fed to the model (standard for DDPM)
 
     # Folder layout
@@ -32,8 +32,7 @@ class Config:
     legend_path: str = "legend/attribute_legend.json"
     checkpoints_dir: str = "checkpoints"
 
-    # Subfolders of images_dir to use (each holds 10k avatars). Use ("0",)
-    # for 10k or tuple(str(i) for i in range(10)) for the full 100k dataset.
+    # Subfolders of images_dir to use (each holds 10k avatars)
     subfolders: tuple = ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
 
     # Hair in captions: "style" = fine legend name (111 styles),
@@ -54,19 +53,19 @@ class Config:
         # Occhiali rotondi (7, round glasses) + Montatura rossa (3, red)
         (("glasses", 7), ("glasses_color", 3)),
 
-        # Coppia 3: Dettaglio macro + Dettaglio fine (benchmark originale rivisto)
+        # Coppia 3: Dettaglio macro + Dettaglio fine
         # Capelli rossi (3, red) + Occhi verdi (2, green)
         (("hair_color", 3), ("eye_color", 2)),
     )
     val_frac: float = 0.1
     test_frac: float = 0.1
 
-    # Diffusion (see src/diffusion.py for the justification of each value)
-    diffusion_steps: int = 1000        # T, as in Ho et al. 2020
-    beta_schedule: str = "cosine"      # "cosine" (Nichol & Dhariwal 2021) or "linear"
-    cosine_s: float = 0.008            # offset of the cosine schedule (from the paper)
+    # Diffusion (see src/unet/diffusion.py)
+    diffusion_steps: int = 1000        # T
+    beta_schedule: str = "cosine"      # "cosine" or "linear"
+    cosine_s: float = 0.008            # offset of the cosine schedule 
     max_beta: float = 0.999            # clip of beta_t, avoids beta = 1 at t = T
-    linear_beta_start: float = 1e-4    # linear schedule (Ho et al.), only for comparison
+    linear_beta_start: float = 1e-4    # linear schedule, only for comparison
     linear_beta_end: float = 0.02
 
     # U-Net denoiser (see src/unet/unet_model.py). With base 64 and mult
@@ -98,7 +97,7 @@ class Config:
     weight_decay: float = 0.0
     grad_clip: float = 1.0             # max gradient norm
     ema_decay: float = 0.999           # EMA of the weights, used for sampling
-    train_steps: int = 200_000         # hard cap; early stopping may end sooner
+    train_steps: int = 200_000         # hard cap
     early_stop_min_delta: float = 0.02
     early_stop_patience: int = 3
     log_every: int = 100
@@ -165,7 +164,7 @@ CFG = Config()
 
 
 def set_seed(seed=CFG.seed):
-    """Seed Python, NumPy and (if installed) PyTorch."""
+    """Seed Python, NumPy and PyTorch."""
     random.seed(seed)
     np.random.seed(seed)
     try:

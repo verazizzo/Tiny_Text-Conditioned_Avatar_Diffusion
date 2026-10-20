@@ -1,7 +1,7 @@
 """Data loading: Dataset, compositional split, DataLoaders.
 
 Reads the cached captions (cache/captions.csv) and the preprocessed images
-(cache/images_<res>.npy, see src/preprocessing.py): no PNG is decoded here.
+(cache/images_<res>.npy, see src/preprocessing.py).
 """
 
 import csv
@@ -62,13 +62,11 @@ def has_heldout_pair(row, legend):
 def split_dataset(dataset):
     """Compositional split into train / val / test / ood.
 
-    - ood: every image with at least one visible held-out pair (never in
-      training); a pair that is invisible, and so not captioned, does not count;
+    - ood: every image with at least one visible held-out pair; 
+      a pair that is invisible, and so not captioned, does not count;
     - the other images are shuffled with a fixed seed and divided into
       train / val / test (CFG.val_frac, CFG.test_frac of them).
-    Roles: train fits the weights; val is used for every model choice
-    (validation loss and best.pt during training, guidance scale in
-    tune_guidance.py); test and ood are only measured once, in evaluation.py.
+      
     The split is saved to the active dataset cache (image, split).
     """
     rows, legend = dataset.rows, dataset.legend

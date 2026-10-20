@@ -1,72 +1,21 @@
-"""Forward diffusion process of the DDPM (Ho et al. 2020), implemented by hand.
+"""Forward diffusion process of the DDPM (Ho et al. 2020).
 
-The forward process slowly destroys a clean image x_0 by adding Gaussian noise
-over T steps:
-
-    q(x_t | x_{t-1}) = N( sqrt(1 - beta_t) * x_{t-1},  beta_t * I )
-
-where beta_t (the "noise schedule") is the variance added at step t. Writing
-alpha_t = 1 - beta_t and alpha_bar_t = alpha_1 * ... * alpha_t, the Gaussians
-compose and we can jump to any step in closed form, without a loop over t:
-
-    q(x_t | x_0) = N( sqrt(alpha_bar_t) * x_0,  (1 - alpha_bar_t) * I )
-    x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * eps,   eps ~ N(0, I)
-
-sqrt(alpha_bar_t) is how much of the image survives ("signal"), and
-sqrt(1 - alpha_bar_t) how much noise there is (signal^2 + noise^2 = 1:
-"variance preserving"). Var(x_t) = alpha_bar_t * Var(x_0) + (1 - alpha_bar_t)
-is ~1 at every t only if Var(x_0) ~ 1; our avatars, mostly white background,
-have a much lower pixel variance, so Var(x_t) grows towards 1 along the chain.
-What holds in any case is that alpha_bar_T ~ 0, so x_T tends to pure N(0, I)
-noise whatever x_0 is: the starting point of the reverse (sampling) process.
+The forward process slowly destroys a clean image x_0 by adding Gaussian noise over T steps.
 
 Training uses exactly this: pick a random t, build x_t with q_sample, ask the
-U-Net to predict eps, and minimize ||eps - eps_theta(x_t, t)||^2 (the
-"simple" loss of Ho et al., a reweighted variational bound).
-
-Reverse (sampling) process. Given x_0, the posterior of one forward step is
-Gaussian and known in closed form:
-
-    q(x_{t-1} | x_t, x_0) = N( c0_t * x_0 + ct_t * x_t,  beta~_t * I )
-    c0_t = beta_t * sqrt(alpha_bar_{t-1}) / (1 - alpha_bar_t)
-    ct_t = (1 - alpha_bar_{t-1}) * sqrt(alpha_t) / (1 - alpha_bar_t)
-    beta~_t = beta_t * (1 - alpha_bar_{t-1}) / (1 - alpha_bar_t)
-
-At sampling time x_0 is unknown: it is estimated from the predicted noise,
-x0_hat = (x_t - sqrt(1 - alpha_bar_t) * eps_theta) / sqrt(alpha_bar_t),
-clipped to [-1, 1] (the valid image range), and plugged into the posterior.
-Starting from x_T ~ N(0, I) and applying this step T times gives a sample.
-The variance beta~_t is used (fixed, not learned).
+U-Net to predict eps, and minimize ||eps - eps_theta(x_t, t)||^2.
 
 Hyperparameters (src/config.py):
-- T = 1000 steps (Ho et al.): each step adds very little noise, so each
-  reverse step is well approximated by a Gaussian. T only costs at sampling
-  time (training samples one t per image), and steps can be skipped later.
-- Cosine schedule (Nichol & Dhariwal 2021) instead of the linear one of Ho et
-  al.: on small images (32/64 px) the linear schedule destroys the image too
-  early. Its signal coefficient drops below 0.1 at t = 673, so the last
-  third of the steps is spent on inputs that are almost pure noise (cosine schedule:
-  t = 935). Our avatars (flat colors on a white background) are especially
-  easy to wipe out. The cosine schedule defines alpha_bar_t directly, so
-  that the signal decreases smoothly over all of [0, T]
-  (see figures/forward_diffusion.png).
-- s = 0.008: small offset so that beta_t is not ~0 near t = 0 (paper value).
-- max_beta = 0.999: clips beta_t near t = T, where the cosine formula would
-  give beta = 1 (paper value).
-
-Provenance: all the formulas come from the papers below and are implemented
-by us; the method names mirror the reference code of [1] and [2] so that the
-correspondence is easy to check (see the "Source:" line of each method).
+- T = 1000 steps [1]: each step adds very little noise, so each
+  reverse step is well approximated by a Gaussian. 
+- Cosine schedule [2]: instead of the linear one [1].
+- s = 0.008 [2]: small offset so that beta_t is not ~0 near t = 0.
+- max_beta = 0.999 [2]: clips beta_t near t = T, where the cosine formula would
+  give beta = 1.
 
 References:
-[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
-    2020: forward process (eq. 4), posterior (eq. 6-7), L_simple (eq. 14),
-    Algorithm 1 (training) and 2 (sampling), linear schedule.
-    Code: github.com/hojonathanho/diffusion, diffusion_tf/diffusion_utils_2.py.
-[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
-    ICML 2021: cosine schedule (eq. 17), s = 0.008, max_beta = 0.999.
-    Code: github.com/openai/improved-diffusion (MIT),
-    improved_diffusion/gaussian_diffusion.py.
+[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS 2020
+[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models", ICML 2021
 """
 
 import math
@@ -83,12 +32,12 @@ def make_betas(kind=CFG.beta_schedule, T=CFG.diffusion_steps):
     """Noise schedule: tensor (T,) with beta_1..beta_T (float64 for precision).
 
     Source: linear from sec. 4 of [1]; cosine from eq. 17 of [2]
-    (betas_for_alpha_bar in gaussian_diffusion.py of [2])."""
+    """
     if kind == "linear":
-        # Ho et al. 2020: variances growing linearly from 1e-4 to 0.02
+        # variances growing linearly from 1e-4 to 0.02 [1]
         return torch.linspace(CFG.linear_beta_start, CFG.linear_beta_end, T, dtype=torch.float64)
     if kind == "cosine":
-        # Nichol & Dhariwal 2021: alpha_bar(t) = f(t) / f(0),
+        # alpha_bar(t) = f(t) / f(0) [2]
         # f(t) = cos^2( (t/T + s) / (1 + s) * pi/2 ), decreasing from 1 to 0
         s = CFG.cosine_s
         steps = torch.arange(T + 1, dtype=torch.float64)
@@ -104,7 +53,7 @@ def extract(a, t, shape):
     """Take a[t] for each sample of the batch and reshape it to (B, 1, 1, 1)
     so that it broadcasts over the image dimensions (C, H, W)."""
     return a.gather(0, t).view(-1, *([1] * (len(shape) - 1)))
-    # torch.gather() is a PyTorch function used to extract (read) 
+    # torch.gather() is a PyTorch function used to extract 
     # specific values from an input tensor using an index tensor
 
 
@@ -128,10 +77,8 @@ class GaussianDiffusion:
         self.sqrt_alphas_cumprod = alphas_cumprod.sqrt().float()                 # signal coefficient
         self.sqrt_one_minus_alphas_cumprod = (1 - alphas_cumprod).sqrt().float()  # noise coefficient
 
-        # Reverse process: posterior q(x_{t-1} | x_t, x_0) (see module docstring).
-        # alpha_bar_{-1} = 1 by convention (x_{-1} is the clean image).
-        # Source: eq. 6-7 of [1]; same quantities as posterior_variance,
-        # posterior_mean_coef1/2 in GaussianDiffusion.__init__ of [1] and [2].
+        # Reverse process: posterior q(x_{t-1} | x_t, x_0)
+        # alpha_bar_{-1} = 1 by convention (x_{-1} is the clean image)
 
         # take the vector of alphas for each t, drop the last element, add 1 at the start
         alphas_cumprod_prev = torch.cat([torch.ones(1, dtype=torch.float64), alphas_cumprod[:-1]])
@@ -169,9 +116,7 @@ class GaussianDiffusion:
 
         t, noise: drawn here if not given; the validation loss passes fixed
         ones so that its value is deterministic (see src/validation.py).
-
-        Source: L_simple, eq. 14 and Algorithm 1 of [1]; training_losses with
-        loss_type=MSE in [2]."""
+        """
         if t is None:
             t = self.sample_timesteps(x0.size(0), x0.device)
         if noise is None:
@@ -181,9 +126,7 @@ class GaussianDiffusion:
 
     def predict_x0(self, x_t, t, eps):
         """Invert q_sample: estimate of the clean image from x_t and the predicted noise.
-
-        Source: eq. 15 of [1]; predict_start_from_noise in [1],
-        _predict_xstart_from_eps in [2]."""
+        """
         signal = extract(self.sqrt_alphas_cumprod, t, x_t.shape)
         sigma = extract(self.sqrt_one_minus_alphas_cumprod, t, x_t.shape)
         return (x_t - sigma * eps) / signal
@@ -191,10 +134,7 @@ class GaussianDiffusion:
     @torch.no_grad()
     def p_sample(self, model, x_t, t, generator=None, **model_kwargs):
         """One reverse step x_t -> x_{t-1} (all images of the batch at the same t).
-
-        Source: step of Algorithm 2 of [1] with sigma_t^2 = beta~_t, written
-        through x0_hat as p_sample / p_mean_variance of [1] and [2]; the clip
-        of x0_hat to [-1, 1] is their clip_denoised=True option."""
+        """
         eps = model(x_t, t, **model_kwargs).float()
         x0_hat = self.predict_x0(x_t, t, eps).clamp(-1, 1)
         mean = (extract(self.posterior_coef_x0, t, x_t.shape) * x0_hat
@@ -206,12 +146,10 @@ class GaussianDiffusion:
 
     @torch.no_grad()
     def sample(self, model, n, resolution, seed=None, device="cpu", **model_kwargs):
-        """Generate n images with the full T-step ancestral sampler.
+        """Generate n images with the full T-step sampler.
 
         seed fixes the starting noise and every intermediate noise, so the same
         seed gives the same images. Returns (images in [-1, 1], seconds).
-
-        Source: Algorithm 2 of [1]; p_sample_loop of [1] and [2].
         """
         generator = torch.Generator(device).manual_seed(seed) if seed is not None else None
         was_training = model.training

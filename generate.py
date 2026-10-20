@@ -1,7 +1,6 @@
-"""Generate avatars from a free-text prompt with the trained conditional model.
+"""Generate avatars from a text prompt with the trained conditional model.
 
-Loads the EMA weights of checkpoints/cond/<dataset>/<resolution>px/best.pt (the
-checkpoint with the lowest validation loss; last.pt if there is no best.pt) and
+Loads the EMA weights of checkpoints/cond/<dataset>/<resolution>px/best.pt and
 the vocabulary built on that dataset's train split, tokenizes the prompt and
 runs the reverse diffusion loop of src/diffusion.py with classifier-free guidance.
 
@@ -11,14 +10,6 @@ Run from the project root:
     py generate.py "<prompt>" --ckpt checkpoints/cond/10k/64px/last.pt   # another checkpoint
     py generate.py --gui                                            # Gradio web demo
 
-Prompts: the model was trained on complete captions with a fixed template,
-"a cartoon avatar with <hair>, <skin>, <face>, <eyes>, <glasses>, <facial hair>".
-Prompts in the same format work best; partial prompts are out of distribution,
-and words not in the training vocabulary are mapped to <unk> (a warning is shown).
-
-Reproducibility: the same (prompt, seed, n, guidance) always gives the same
-images, because the seed fixes the starting noise and every intermediate noise
-(see GaussianDiffusion.sample). Changing n changes the batch, hence the images.
 """
 
 import argparse
@@ -53,10 +44,7 @@ def load_model(ckpt_path=CKPT_PATH, device=None):
 
     Returns (model, tokenizer, diffusion, resolution, device). The vocabulary
     is the one saved by build_tokenizer (train split only), so the token ids
-    are the same as during training. The noise schedule and the resolution
-    are read from the config saved in the checkpoint, not from the current
-    CFG, so that editing config.py after training cannot silently change
-    the sampler.
+    are the same as during training.
     """
     if not os.path.exists(ckpt_path):
         raise FileNotFoundError(f"No checkpoint at {ckpt_path}: train the conditional model "

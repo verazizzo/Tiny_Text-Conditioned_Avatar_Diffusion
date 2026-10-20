@@ -1,19 +1,11 @@
 """Choose the classifier-free guidance scale w on the VALIDATION split.
 
-The guidance scale is a model choice, so it must not be picked by looking at
-the test or OOD sets (that would leak them into the final numbers). For each
-candidate w, the conditional model generates image i from the caption of val
+For each candidate w, the conditional model generates image i from the caption of val
 image i, and the generated set is compared with the real val images:
-- KID / FID (same implementation as evaluation.py): quality and match to
-  the val distribution; the best w is the one with the lowest KID (the more
-  reliable of the two at our sample sizes);
-- diversity across seeds (LPIPS, pixel RMS) on a few val prompts: higher w
-  pushes towards the prompt but usually reduces diversity, so the trade-off
-  is reported next to KID.
-Test and OOD are never loaded here. evaluation.py then uses best_guidance by
-default, if it was computed for the same checkpoint and step.
+- KID / FID;
+- diversity across seeds (LPIPS, pixel RMS) on a few val prompts.
 
-Outputs: results/val_guidance_<dataset>_<res>px.json and .md (+ _<tag> with --tag), cached samples
+Outputs: results/val_guidance_<dataset>_<res>px.json and .md, cached samples
 in <checkpoint folder>/eval_samples/ (names <best|last>_s<step>_val_...), grids in figures/eval/<dataset>/.
 
 Run from the project root:
@@ -65,7 +57,7 @@ def main():
     set_seed()
     device = get_device()
     rows = load_captions()
-    val_idx = load_split(rows)["val"][:args.n_val] # taglia i primi 500 indici
+    val_idx = load_split(rows)["val"][:args.n_val] # select the first 500 indices
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
     step = torch.load(args.ckpt, map_location="cpu", weights_only=False)["step"]
     cache, fig = sample_names(args.ckpt, step)

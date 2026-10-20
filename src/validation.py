@@ -1,39 +1,18 @@
 """Validation loss on the val split, used during training.
 
-Role of the validation split: every model choice is made on it (which
-checkpoint to keep, which guidance scale to use, see tune_guidance.py);
-the ordinary test and the compositional-OOD sets are only used once, at
-the end, for the numbers of the report (evaluation.py). The val images
-contain no held-out pair, so choosing on them does not tune the model
-towards the OOD combinations of the research question.
+Every model choice is made on it (which checkpoint to keep);
 
 What is measured: the same noise-prediction MSE as in training, on the
-EMA model (the one used for sampling), in eval mode (no dropout, no
-classifier-free prompt drop). The DDPM loss of one image depends a lot on
-the timestep drawn, so every val image gets ONE fixed timestep and ONE
-fixed noise, drawn once with a dedicated generator: the value is
-deterministic and the curves of different steps are paired comparisons.
-The timesteps are stratified (one per bin of width T / N, then shuffled),
-so all noise levels are covered evenly. The dedicated generator does not
-touch the global RNGs, so resuming a run stays exact.
+EMA model in eval mode (no dropout, no classifier-free prompt drop). 
+Every val image gets ONE fixed timestep and ONE fixed noise.
 
 For the conditional model the loss is also computed with the null prompt:
     val_loss_null - val_loss
-is how much the caption reduces the denoising error, i.e. how much
-information the text actually carries into the U-Net (0 = text ignored).
-
-Caveats: the DDPM loss is only a weak proxy of sample quality, but a rising
-val loss while the train loss keeps falling is a reliable sign of
-overfitting (the CFG.train_steps cap, 120k steps of batch 64 on ~7.5k images,
-is ~1000 epochs). It is
-therefore used to select the checkpoint (best.pt), while the guidance scale
-is chosen with KID on real samples (tune_guidance.py).
+is how much the caption reduces the denoising error.
 
 Early stopping: training ends when CFG.early_stop_patience validations in a
 row bring no relative improvement of at least CFG.early_stop_min_delta over
-the last improvement (ValTracker.should_stop); CFG.train_steps is only a cap.
-The threshold trades GPU time for the residual gain (see config.py); a lower
-val loss is a proxy, not a guarantee, of better samples.
+the last improvement.
 """
 
 from contextlib import nullcontext
@@ -100,10 +79,8 @@ def validation_loss(model, diffusion, batches, conditional, use_amp=False):
 class ValTracker:
     """History of the validation losses and best value seen, for checkpoint selection.
 
-    history: list of (step, val_loss, val_loss_null) (val_loss_null is None for
-    the unconditional model). Saved in the checkpoint (state / load_state),
-    so a resumed run keeps its curve and does not overwrite an older,
-    better best.pt.
+    history: list of (step, val_loss, val_loss_null). Saved in the checkpoint (state / load_state),
+    so a resumed run keeps its curve and does not overwrite an older, better best.pt.
     """
 
     header = ("step", "val_loss", "val_loss_null")

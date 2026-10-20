@@ -3,9 +3,7 @@ and to cache the master attribute table and the captions.
 
 Every avatar comes with a CSV whose rows are `"attribute", value, n_variants`.
 The values are bare integers, so a human-readable legend is needed before
-captions can be generated. The legend itself (legend/attribute_legend.json) is
-written by hand; this script produces the evidence used to write it and checks
-it afterwards. Paths, seed and subfolders come from src/config.py.
+captions can be generated.
 
 Usage (from the project root):
     py utils/build_legend.py index               # cache/attributes.csv + cache/n_variants.json
@@ -32,7 +30,7 @@ from PIL import Image, ImageDraw
 from src.config import CFG, save_config, set_seed
 
 # Attributes whose values are palette indices, with the minimum number of
-# pixels a color must cover in one image to be considered (eyes are small).
+# pixels a color must cover in one image to be considered.
 COLOR_ATTRIBUTES = {"hair_color": 300, "face_color": 300, "eye_color": 20, "glasses_color": 80}
 
 # Crop boxes (left, top, right, bottom) on the 500x500 image, per attribute,
@@ -132,11 +130,9 @@ def frequent_colors(image, min_pixels):
 
 def measure_colors(sample_size=40, presence=0.7):
     """Find, for every value of every color attribute, the RGB it paints.
-
     The artwork is flat-shaded, so each palette index maps to one exact RGB.
     For a value we look for colors present in most sampled images with that
-    value, then drop colors that are equally common for other values (outline,
-    whites of the eyes, ...). The most frequent survivor is the swatch.
+    value, then drop colors that are equally common for other values.
     """
     rows, n_variants = load_index()
     rng = random.Random(CFG.seed)
@@ -254,17 +250,10 @@ def caption_parts(attrs, legend, hair_mode=CFG.caption_hair):
 
     `attrs` maps attribute name -> integer value (as in the dataset CSV).
 
-    Design choices (to be justified in the report):
-    - Only visible attributes are used: hair style and color, skin, face
-      shape, eye color, glasses (style + color) and facial hair. The fine
-      eye/eyebrow attributes are left out: they are invisible at 32/64 px and
-      their legend names are low-confidence.
-    - Attributes hidden in the image are not named either: hair color on the
-      plain bald head, eye color behind opaque sunglasses (see `captioned`).
-    - hair_mode "style" uses the fine legend name of the 111 styles; some
-      names are intentionally shared by visually identical styles (listed by
-      `check`). "group" uses the coarse length group instead, a smaller and
-      more learnable vocabulary.
+    Design choices:
+    - Only visible attributes are used.
+    - Attributes hidden in the image are not named either.
+    - hair_mode "style" uses the fine legend name of the 111 styles.
     """
     hair_value = legend["hair"]["values"][str(attrs["hair"])]
     hair_color = legend_name(legend, "hair_color", attrs["hair_color"])
@@ -301,13 +290,7 @@ def caption_parts(attrs, legend, hair_mode=CFG.caption_hair):
 
 def make_caption(attrs, legend, hair_mode=CFG.caption_hair, rng=None):
     """Caption from the attribute phrases of `caption_parts`.
-
-    Without `rng` the phrases keep the canonical order (deterministic caption,
-    the one cached in captions.csv). With a `random.Random` they are shuffled:
-    used as training augmentation, so the text encoder cannot rely on the
-    position of a word (e.g. the first color is always the hair color) and has
-    to bind each color word to its noun. Whole phrases are shuffled, so a
-    phrase containing a comma (bald styles) stays in one piece.
+    Without `rng` the phrases keep the canonical order, with a `random.Random` they are shuffled.
     """
     parts = caption_parts(attrs, legend, hair_mode)
     if rng is not None:
@@ -319,8 +302,7 @@ def check_legend(n_samples=5, verbose=False):
     """Every attribute value in the dataset must have a non-empty name.
 
     Raise ValueError if an attribute is missing, its n_variants does not match
-    the dataset, or a value has no name. With verbose, also print the shared
-    names and a few sample captions.
+    the dataset, or a value has no name. 
     """
     rows, n_variants = load_index()
     legend = load_legend() # Built before training

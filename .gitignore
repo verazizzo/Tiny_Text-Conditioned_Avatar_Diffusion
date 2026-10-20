@@ -1,5 +1,4 @@
 /data
-.claude
 /cache
 __pycache__
 checkpoints/*

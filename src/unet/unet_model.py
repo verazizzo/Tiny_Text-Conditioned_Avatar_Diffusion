@@ -1,66 +1,17 @@
 """Compact U-Net that predicts the noise eps added to x_t (DDPM denoiser).
 
-Structure with the default config (base 64, mult (1, 2, 2), 2 blocks/level),
-for a 64x64 input (32x32 works the same, every resolution is halved):
-
-    stem conv 3 -> 64                                    64x64
-    level 0: 2 x ResBlock(64)          + Downsample      64x64 -> 32x32
-    level 1: 2 x ResBlock(128)         + Downsample      32x32 -> 16x16
-    level 2: 2 x (ResBlock(128) + SelfAttention)         16x16
-    middle:  ResBlock - SelfAttention - ResBlock         16x16
-    decoder: the same levels in reverse; each ResBlock receives the matching
-             encoder feature map concatenated (skip connection), which gives
-             back the fine details lost by downsampling
-    out:     GroupNorm - SiLU - conv 64 -> 3             64x64
-
 Every ResBlock receives the time embedding. Without `context_dim` this network
 is the unconditional baseline. With `context_dim` (text conditioning) two
 paths bring the caption into the network:
-- local: a CrossAttention block after every block of the levels in
-  CFG.cross_attn_levels (the two lowest resolutions: 16x16 and 8x8 for a
-  32x32 input) and in the middle block, where the pixels attend to the text
-  tokens (which word matters for which region); not at full resolution,
-  where it would cost the most and the pixels see too little context;
+- local: a CrossAttention block after every block of the levels in CFG.cross_attn_levels;
 - global: the pooled text vector is projected and added to the time
-  embedding, so the FiLM of every ResBlock also depends on the prompt (a
-  cheap path for attributes that affect the whole image, such as colors).
-  Source: GLIDE [4] (sec. 2.3), which adds the last text token to the time
-  embedding in the same way. With use_pooled=False this path is removed and
-  cross-attention is the only conditioning (ablation run "cond_nopooled",
-  train.py --no-pooled).
+  embedding, so the FiLM of every ResBlock also depends on the prompt.
 
-TextConditionedUNet wraps the text encoder and the U-Net in a single module
-(so EMA, optimizer and checkpoints cover both) and implements classifier-free
-guidance [5]: during training the caption is replaced by the null prompt with
-probability CFG.p_uncond, so the same network learns both eps(x_t, t, text)
-and eps(x_t, t, null); at sampling time
-    eps = eps_null + w * (eps_text - eps_null)
-with w = guidance_scale > 1 pushes the samples towards the prompt.
-
-Provenance: the encoder/decoder with skip connections is the U-Net of [1].
-The diffusion version (levels defined by channel_mult, num_res_blocks
-ResBlocks per level in the encoder and num_res_blocks + 1 in the decoder so
-that every saved feature map is consumed once, attention only at the chosen
-resolutions, middle block ResBlock-Attention-ResBlock, GroupNorm-SiLU-conv
-output) follows the U-Net of [2] and UNetModel of [3]; the code is ours and
-much reduced (no class conditioning, no multi-head options, no gradient
-checkpointing). The segmentation U-Net of github.com/milesial/Pytorch-UNet
-(BatchNorm, MaxPool, no time input) was the starting point of the repo but
-was replaced, not reused. Details of the blocks and their sources are in
-src/unet/unet_parts.py.
+TextConditionedUNet wraps the text encoder and the U-Net in a single module.
 
 References:
-[1] Ronneberger, Fischer, Brox, "U-Net: Convolutional Networks for
-    Biomedical Image Segmentation", MICCAI 2015.
-[2] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
-    2020; github.com/hojonathanho/diffusion, diffusion_tf/models/unet.py.
-[3] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
-    ICML 2021; github.com/openai/improved-diffusion (MIT),
-    improved_diffusion/unet.py.
-[4] Nichol et al., "GLIDE: Towards Photorealistic Image Generation and
-    Editing with Text-Guided Diffusion Models", ICML 2022.
-[5] Ho & Salimans, "Classifier-Free Diffusion Guidance", NeurIPS 2021
-    Workshop (Algorithm 1 training with p_uncond, eq. 6 guided eps).
+[1] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models", ICML 2021
+[2] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS 2020
 """
 
 import torch
@@ -206,9 +157,9 @@ class TextConditionedUNet(nn.Module):
         """x: (B, 3, H, W); t: (B,); ids, mask: (B, L) from the tokenizer.
 
         Training: each caption is replaced by the null prompt with probability
-        p_uncond (Algorithm 1 of [5]). Sampling with guidance_scale w != 1: the
+        p_uncond. Sampling with guidance_scale w != 1: the
         conditional and null predictions are computed in one batch of 2B and
-        combined as eps_null + w * (eps_text - eps_null) (eq. 6 of [5]).
+        combined as eps_null + w * (eps_text - eps_null).
         """
         null_ids, null_mask = self.null_prompt(*ids.shape, ids.device)
         if self.training and self.p_uncond > 0:

@@ -1,22 +1,11 @@
-"""Statistics of the compositional split, as required by the brief (sec. 4).
+"""Statistics of the compositional split.
 
 Reads the cached files the models were trained on (cache/captions.csv,
-cache/split.csv, cache/vocab.json) and writes, for the report:
-- the size of the 4 splits (train, val, ordinary test, compositional OOD);
-- which individual attribute values appear in training: for every captioned
-  attribute, the number of images per caption name in each split, counting
-  only the images where the attribute is named in the caption (visible), plus
-  how many images have it but not in the caption (invisible: hair color of the
-  plain bald head, eye color behind sunglasses, glasses color without glasses).
-  Raw counts per dataset value of all 18 attributes are in the JSON;
-- every held-out pair (CFG.heldout_pairs): images per split where the pair is
-  visible (captioned: these define OOD, so train/val/test must be 0) and where
-  it is present but invisible (allowed anywhere: the model never reads it),
-  and how many train images name each of its two values alone (both must be
-  > 0, otherwise the OOD test is not compositional);
-- the vocabulary coverage: the vocabulary is rebuilt from the TRAIN captions
-  and compared with the saved one, then unknown words and truncated captions
-  are counted on every split (val/test/OOD text is only checked, never used).
+cache/split.csv, cache/vocab.json) and writes:
+- the size of the 4 splits;
+- which individual attribute values appear in training;
+- every held-out pair;
+- the vocabulary coverage.
 
 Outputs: results/dataset_stats_<dataset>.json and .md.
 

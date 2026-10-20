@@ -4,48 +4,18 @@
 - EMA of the weights (decay CFG.ema_decay): the averaged model gives
   smoother samples than the raw weights and is the one used for sampling
   and evaluation.
-- Mixed precision (fp16 autocast + GradScaler) only on CUDA: roughly halves
-    memory and speeds up training on the T4. MPS runs in full precision. The
-    loss is computed in fp32.
 - Checkpoints (checkpoints/<run>/<dataset>/<resolution>px/last.pt) hold model, EMA,
   optimizer, scaler, step, the global RNG states (python, numpy, torch, cuda)
-  and the loss/val history, so an interrupted run continues from the same
-  weights without mixing image resolutions. The resume is deterministic but
-  not identical to an uninterrupted run: it starts a new epoch, and the
-  caption-shuffle RNG of the dataset is not saved.
+  and the loss/val history.
 - The loss history is also mirrored to history.csv (step, loss) next to
   last.pt at every log, for the loss curves of the report.
-- Cost (for the cost table of the report): training_cost.json next to last.pt
-  (written at every checkpoint and at the end, also stored in the checkpoint so
-  it accumulates across resumes): training time of the steps only (no
-  validation, sampling, checkpoints), wall-clock time, steps/s, images/s and
-  the peak GPU memory (allocated and reserved, CUDA only). A resume restores
-  the totals of the checkpoint, so steps trained after it and then lost are
-  not counted; steps_timed is lower than step for checkpoints saved before
-  the cost was recorded.
-- Validation (src/validation.py): every CFG.val_every steps the EMA model is
-  evaluated on fixed val batches; the values go to val_history.csv and the
-  checkpoint, and the checkpoint with the lowest val loss is also saved as
-  best.pt (the one used by default by generate.py / evaluation.py).
-- Early stopping: the loop ends when ValTracker.should_stop() (no relative
-  val-loss improvement of CFG.early_stop_min_delta for CFG.early_stop_patience
-  validations in a row); `steps` (CFG.train_steps) is only a cap.
-
-Provenance: standard training recipe, written by us. Where each choice comes
-from is noted in the docstrings ("Source:").
+- Cost: training_cost.json next to last.pt
+- Validation (src/validation.py): every CFG.val_every steps.
+- Early stopping: the loop ends when ValTracker.should_stop() == True.
 
 References:
-[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS
-    2020 (sec. 4 and App. B: Adam, lr 2e-4, grad clip 1.0, EMA of the
-    weights for sampling). Code: github.com/hojonathanho/diffusion.
-[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models",
-    ICML 2021. Code: github.com/openai/improved-diffusion (MIT),
-    improved_diffusion/nn.py (update_ema), train_util.py.
-[3] Loshchilov & Hutter, "Decoupled Weight Decay Regularization" (AdamW),
-    ICLR 2019.
-[4] TensorFlow tf.train.ExponentialMovingAverage (num_updates warmup).
-[5] PyTorch documentation, "Automatic Mixed Precision examples"
-    (autocast + GradScaler, unscale_ before gradient clipping).
+[1] Ho, Jain, Abbeel, "Denoising Diffusion Probabilistic Models", NeurIPS 2020 
+[2] Nichol & Dhariwal, "Improved Denoising Diffusion Probabilistic Models", ICML 2021
 """
 
 import copy
@@ -78,9 +48,6 @@ class EMA:
     for short runs such as the smoke test).
 
     Source: EMA of the weights used for sampling as in [1] (decay 0.9999)
-    and update_ema of [2] (same lerp update); the warmup formula is the
-    num_updates option of [4]. Decay 0.999 instead of 0.9999 because our
-    runs are much shorter.
     """
 
     def __init__(self, model, decay=CFG.ema_decay):
@@ -94,7 +61,7 @@ class EMA:
         decay = min(self.decay, (1 + self.num_updates) / (10 + self.num_updates)) # starts at 0.1 and goes towards 1 as num_updates grows
         # at each step update the parameters
         for ema_p, p in zip(self.model.parameters(), model.parameters()):
-            ema_p.lerp_(p, 1 - decay) # lerp = linear interpolation
+            ema_p.lerp_(p, 1 - decay) # lerp = linear interpolation [2]
         for ema_b, b in zip(self.model.buffers(), model.buffers()):
             ema_b.copy_(b)
 
@@ -131,7 +98,7 @@ def save_checkpoint(path, model, ema, optimizer, scaler, step, extra=None):
         "step": step,
         "rng": rng_states(),
         "config": asdict(CFG),
-        "extra": extra or {},
+        "extra": extra or {}, # history, val_history, best_val, cost
     }, path + ".tmp")
     os.replace(path + ".tmp", path)  # no half-written checkpoint if interrupted
 
@@ -163,7 +130,7 @@ def save_history(path, history, header=("step", "loss")):
 
 def peak_memory_mib(device):
     """(allocated, reserved) peak memory in MiB since the last reset: allocated = tensors,
-    reserved = held by the caching allocator (closer to nvidia-smi). CUDA only, else (None, None)."""
+    reserved = held by the caching allocator. CUDA only, else (None, None)."""
     if device.type != "cuda":
         return None, None
     return torch.cuda.max_memory_allocated() / 2 ** 20, torch.cuda.max_memory_reserved() / 2 ** 20
@@ -276,17 +243,17 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                val_loader=None, val_every=CFG.val_every):
     """Train `model` to predict the noise on the images of `loader`.
 
-    prepare_batch: optional function applied to the images of every batch
-    (e.g. downsampling for the smoke test).
-    conditional: the model is a TextConditionedUNet; the tokenized captions
-    of every batch (ids, mask) are passed to it.
-    preview_cond: (ids, mask) of the n_preview_samples fixed prompts used for
-    the sample grids of a conditional model (sampled with CFG.guidance_scale).
-    val_loader: loader of the val split; if given, the validation loss of the
-    EMA model is computed every val_every steps (see src/validation.py), saved
-    to val_history.csv, and the best checkpoint is also saved as best.pt.
+    - prepare_batch: optional function applied to the images of every batch
+        (e.g. downsampling for the smoke test).
+    - conditional: the model is a TextConditionedUNet; the tokenized captions
+        of every batch (ids, mask) are passed to it.
+    - preview_cond: (ids, mask) of the n_preview_samples fixed prompts used for
+        the sample grids of a conditional model (sampled with CFG.guidance_scale).
+    - val_loader: loader of the val split; if given, the validation loss of the
+        EMA model is computed every val_every steps.
+
     Returns (ema, history) where history is the list of (step, mean loss)
-    logged; it is saved in the checkpoint (restored on resume) and in
+    logged; it is saved in the checkpoint and in
     checkpoints/<run>/<dataset>/<resolution>px/history.csv.
     """
     device = get_device()
@@ -358,7 +325,7 @@ def train_loop(model, diffusion, loader, run_name, steps=CFG.train_steps, resolu
                 
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones (recipe of [5])
+            scaler.unscale_(optimizer)  # clip the true gradients, not the scaled ones
             torch.nn.utils.clip_grad_norm_(model.parameters(), CFG.grad_clip)
             scaler.step(optimizer)
             scaler.update()

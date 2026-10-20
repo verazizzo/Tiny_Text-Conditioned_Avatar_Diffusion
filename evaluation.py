@@ -1,94 +1,23 @@
 """Evaluation of the trained models: image quality, diversity across seeds, cost.
 
-Compares the conditional model (checkpoints/cond/<dataset>/<res>px/best.pt) with the
-unconditional baseline (checkpoints/uncond/<dataset>/<res>px/best.pt) on the two test
-sets of the compositional split saved in cache/split.csv (best.pt = lowest
-validation loss, see src/validation.py; last.pt if there is none):
-- ordinary test ("test"): attribute combinations also seen in training;
-- compositional OOD ("ood"): images with at least one held-out attribute pair
-  (CFG.heldout_pairs), never seen together in training.
+Compares the conditional model with the unconditional baseline on the two test
+sets of the compositional split (cache/split.csv): ordinary and OOD.
 The conditional model generates image i from the caption of real image i, so
 each generated set should match the real set of the same split. The baseline
 cannot follow captions: the same unconditional samples are compared with both.
 
-Metrics (the mandatory ones of the brief, sec. 7, plus conditioning):
+Metrics:
 
-1. Image quality: FID and KID with torchmetrics (backend torch-fidelity).
-   Features: pool3 layer (2048-d) of Inception-v3 pretrained on ImageNet.
-   This pretrained network is used ONLY to measure, never in the generator.
-   Images are passed as uint8 (N, 3, H, W) in [0, 255]; torchmetrics resizes
-   them to 299x299 internally (bilinear), as in the reference implementation.
-   - FID (Heusel et al. 2017): Frechet distance between Gaussians fitted to the
-     real and generated features. With fewer images (~1000) than features
-     (2048) the covariance estimate is rank-deficient and FID is biased upwards,
-     the more the smaller n: FID values are compared only at equal n. By default
-     --n-samples covers the whole OOD split (3195 on 100k, above 2048).
-   - Common n: every row of the main table (reference, cond, uncond; test and
-     OOD) uses the same n_fid = min(test, OOD) images (after --n-samples), so
-     the test-vs-OOD gap is not an artefact of the sample size. The larger split
-     (test) is subsampled once with a fixed seed (CFG.seed), using the same
-     positions for generated and real images so the pairs (generated i, real i)
-     are kept. KID is unbiased, but is computed at the same n for consistency.
-     The test at its full n is reported apart ("quality_full_n") and must not
-     be compared with OOD.
-   - KID (Binkowski et al. 2018): unbiased MMD^2 with the polynomial kernel
-     (x.y / d + 1)^3, averaged over 50 random subsets of min(1000, n/2) images
-     (mean +- std; the std is the spread of one subset estimate, it depends on
-     the subset size, not on n, and is not the standard error of the mean); the more
-     reliable of the two at our sample sizes. Generated image i and real image i
-     share the caption, so they are not independent as the estimator assumes.
-     torchmetrics draws the real and generated subsets with two independent
-     permutations, so a same-caption pair (i, i) is only a fraction 1/n of the
-     cross terms k(x, y): the resulting downward bias is negligible (~0.1% at
-     n = 1000) and all images are used.
-   - Reference: the same metrics between random REAL train images (same number)
-     and the real test / OOD images, i.e. the value of a "perfect" generator
-     with this sample size.
-   Caveat: avatars are 32/64px upscaled to 299px, far from ImageNet; values are
-   meaningful only for comparing our models with each other (same real sets,
-   same sample sizes), not with FID values reported for other datasets.
-
-2. Diversity across seeds. For a few test and OOD prompts (the OOD ones cover
-   every held-out pair), each prompt is sampled with --seeds seeds. Reported:
-   mean pairwise LPIPS (Zhang et al. 2018, AlexNet backbone, via torchmetrics)
-   and mean pairwise RMS pixel distance (images in [-1, 1]). The same values on
-   groups of random real test images give the diversity of unrelated avatars
-   (upper reference). Low values = mode collapse, values close to the
-   reference = the prompt barely constrains the image. Images smaller than
-   64px are upscaled (nearest) to 64px for LPIPS, otherwise AlexNet reduces
-   them to 1x1 maps.
-
-3. Cost: parameter count (total, text encoder, U-Net), checkpoint size,
-   sampling time of the full T-step sampler (1 image and a batch, after a
-   warm-up pass) and peak GPU memory allocated during sampling (CUDA only).
-
+1. Image quality: FID and KID with torchmetrics.
+2. Diversity across seeds. For a few test and OOD prompts, each prompt is sampled with --seeds seeds.
+   Mean pairwise LPIPS, via torchmetrics, and mean pairwise RMS pixel distance.
+3. Cost: parameter count, checkpoint size, sampling time and peak GPU memory.
 4. Conditioning: attribute accuracy. An attribute classifier trained from
-   scratch on the real train images (src/attribute_classifier.py,
-   train_classifier.py) reads the captioned attributes back from each image;
-   they are compared with the caption the image was generated from. Reported
-   per attribute, as mean accuracy, as exact match (all attributes right) and,
-   on OOD, for every held-out pair: both attributes right together (the direct
-   answer to the compositional question) and each alone. Rows: the real
-   test/OOD images (ceiling: classifier errors), the conditional model, and
-   the unconditional samples scored against the same captions (floor: what
-   matching a caption by chance gives). Attributes that are not in the caption
-   (glasses color without glasses, hair color of the bald head, eye color
-   behind sunglasses: invisible, so not captioned) are not scored. Skipped with
-   a warning if the classifier checkpoint does not exist.
+   scratch reads the captioned attributes back from each image;
+   they are compared with the caption the image was generated from. 
+   Reported: accuracy and exact match.
 
-Model choices are made on the val split, never here: the checkpoint (best.pt,
-chosen by val loss during training) and the guidance scale (default: the one
-chosen on val by tune_guidance.py for the same checkpoint, else
-CFG.guidance_scale). Test and OOD are only measured, once.
-
-Reproducibility: fixed seeds (sampling seed CFG.seed + batch index, random
-subsets). Generated images are cached as uint8 in <checkpoint folder>/eval_samples/
-(name = checkpoint file, step, split, number of images, guidance: see
-sample_names), so the metrics can be
-recomputed without sampling again (--regenerate to resample).
-
-Outputs: results/eval_<dataset>_<res>px.json and .md (+ _<tag> with --tag, for ablations),
-grids in figures/eval/<dataset>/.
+Outputs: results/eval_<dataset>_<res>px.json and .md, grids in figures/eval/<dataset>/.
 
 Run from the project root:
     py evaluation.py
@@ -122,16 +51,8 @@ from utils.build_legend import legend_name, load_captions, load_legend
 RESULTS_DIR = "results"
 FIGURES_DIR = os.path.join(CFG.figures_dir, "eval", CFG.dataset_name)
 KID_SUBSETS = 50
-# Subset size m = min(KID_SUBSET_SIZE, n // 2), as torch-fidelity's default 1000. Each subset
-# estimate uses only its m x m pairs and its std (the reported +-) falls roughly as 1/m, not
-# with n: at m = 100 it hid the cond-vs-uncond gap on the test. m <= n/2 keeps the subsets
-# different (at m = n all 50 are the same set and the std is 0).
-KID_SUBSET_SIZE = 1000
-# Default --n-samples: the whole OOD split (it sets the common n of the main table, so more
-# test images would only feed quality_full_n), but at least this many: 1000 on 10k (OOD 459,
-# test 954 at full n), 3195 on 100k (n > 2048 Inception features: FID out of the
-# rank-deficient regime).
-MIN_N_SAMPLES = 1000
+KID_SUBSET_SIZE = 1000 
+MIN_N_SAMPLES = 1000 # Default --n-samples
 METRIC_BATCH = 200
 
 
@@ -188,7 +109,7 @@ def to_float(x):
 
 # ---------------------------------------------------------------- sampling
 
-def cond_kwargs(tokenizer, captions, device, guidance):
+def cond_kwargs(tokenizer, captions, device, guidance): # keyword args
     ids, mask = tokenizer(list(captions))
     return {"ids": ids.to(device), "mask": mask.to(device), "guidance_scale": guidance}
 
@@ -454,7 +375,7 @@ def main():
     model, tokenizer, diffusion, resolution, device = load_model(args.ckpt, device)
     ckpt_meta = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     step = ckpt_meta["step"]
-    # The real images are checked against the current CFG: warn if the model was trained on others
+    # The real images are checked against the current config: warn if the model was trained on others
     for key in ("background", "resize_filter"):
         trained = ckpt_meta.get("config", {}).get(key)
         if trained is not None and trained != getattr(CFG, key):

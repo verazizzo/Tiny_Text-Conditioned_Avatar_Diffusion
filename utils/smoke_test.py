@@ -1,27 +1,11 @@
 """Smoke test: overfit a handful of training images at 32x32.
 
-Before spending GPU hours on the real run, check that the whole pipeline
-(data -> forward noising -> U-Net -> loss -> optimizer -> reverse sampling ->
-checkpoints) works: on CFG.smoke_n_images images the model must memorise the
-data, so the loss has to drop well below its initial value (~1) and the EMA
-samples have to look like the training images.
-
 It uses exactly the same code as train.py (src/unet, src/diffusion,
 src/training); only the data and the length of the run change:
-- the first CFG.smoke_n_images images of the TRAIN split (no val/test/ood);
+- the first CFG.smoke_n_images images of the TRAIN split;
 - 64x64 -> 32x32 with a 2x2 average pooling (= box-resizing to 32, the
   filter of src/preprocessing.py), so no second image cache is needed;
 - dropout 0, since the goal is to memorise.
-
-With --cond the text-conditioned model (text encoder + cross-attention,
-classifier-free guidance) is trained instead, and the samples are generated
-from the captions of the same training images: sample i should then look
-like train image i, which checks that the text actually steers the output.
-
-Source: "begin with a 32x32 smoke test and verify that the model can overfit
-a very small subset" is a hint of the assignment brief (sec. 6); the same
-sanity check is the "overfit one batch" step of A. Karpathy, "A Recipe for
-Training Neural Networks" (2019, karpathy.github.io).
 
 Run from the project root:
     py utils/smoke_test.py
@@ -34,7 +18,7 @@ import argparse
 import os
 import sys
 
-# Allow `py utils/smoke_test.py` from the project root
+# Adds the project root to the import path, so that 'from src...' works
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch
@@ -88,10 +72,8 @@ def main():
                               log_every=max(args.steps // 30, 1), prepare_batch=to_smoke_resolution,
                               conditional=args.cond, preview_cond=tokenizer(preview) if args.cond else None)
 
-    # Training images (top rows) next to EMA samples with different seeds
-    # (bottom rows): with a memorised subset every sample should be (close
-    # to) one of the training images. Conditional: sample i is generated from
-    # the caption of train image i, so it should match that image.
+    # Training images (top rows) next to EMA samples with different seeds (bottom rows): 
+    # with a memorised subset, every sample should be one of the training images. 
     device = get_device()
     real = to_smoke_resolution(torch.stack([subset[i][0] for i in range(n)]))
     sample_kwargs = {}

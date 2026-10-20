@@ -1,12 +1,11 @@
 """Training entry point: prepares the data, then trains the model.
 
-Two models (the two minimum experiments of the brief):
-- conditional (default): Transformer text encoder + U-Net with cross-attention,
-  trained with classifier-free guidance (run "cond");
-- unconditional baseline (--uncond): the same U-Net without text (run "uncond").
+Two models:
+- conditional: Transformer text encoder + U-Net with cross-attention,
+  trained with classifier-free guidance;
+- unconditional baseline (--uncond): the same U-Net without text.
 
-Run from the project root with the Python of the venv (venv/Scripts/python.exe
-on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
+Run from the project root:
     python train.py                 # conditional model, from scratch
     python train.py --uncond        # unconditional baseline
     python train.py --resume        # continue from checkpoints/<run>/<dataset>/<resolution>px/last.pt
@@ -14,15 +13,6 @@ on Windows, venv/bin/python on macOS), which has the GPU build of PyTorch:
     python train.py --allow-cpu     # train even if no CUDA/MPS GPU is found (very slow)
     python train.py --run-name cond_noshuffle   # ablation in its own checkpoint folder
     python train.py --no-pooled     # ablation without the pooled text -> time embedding path (run "cond_nopooled")
-
-Validation: every CFG.val_every steps the EMA model is evaluated on the val
-split (src/validation.py) -> val_history.csv; the checkpoint with the lowest
-val loss is also saved as best.pt. Test and OOD are never used here.
-Training stops early when the val loss stops improving by CFG.early_stop_min_delta
-for CFG.early_stop_patience validations in a row (same rule for cond and uncond).
-
-The machine is kept awake during training (see keep_awake in src/training.py);
-on a laptop keep it plugged in and do not close the lid.
 """
 
 import argparse
@@ -53,7 +43,7 @@ def main():
         parser.error("--no-pooled only applies to the conditional model")
     run = args.run_name or ("uncond" if args.uncond else "cond_nopooled" if args.no_pooled else "cond")
 
-    # A Python without the GPU build of PyTorch would silently train on the CPU
+    # without the GPU build of PyTorch would silently train on the CPU
     if get_device().type == "cpu" and not args.allow_cpu:
         sys.exit(f"No CUDA or MPS GPU available to PyTorch {torch.__version__} of {sys.executable}.\n"
                  "Run with the Python of the venv (venv/Scripts/python.exe on Windows, "

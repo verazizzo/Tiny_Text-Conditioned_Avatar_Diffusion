@@ -1,23 +1,13 @@
-"""Attribute classifier used ONLY to evaluate conditioning (never by the generator).
+"""Attribute classifier used only to evaluate conditioning.
  
 Conditioning metric: an image follows its prompt if the attributes written in
 the caption can be read back from it. A small CNN, trained from scratch on the
 real images of the train split (train_classifier.py), predicts every captioned
-attribute; evaluation.py applies it to the generated images and compares the
-predictions with the attributes of the caption they were generated from.
+attribute.
 
-Targets = the attributes visible in the caption (see caption_parts in
-utils/build_legend.py): hair style, hair color, skin color, face shape, eye
-color, glasses (style and color), facial hair. The fine eye/eyebrow attributes
-are not in the captions, so they are not scored.
-- Classes are the distinct LEGEND NAMES of each attribute, not the raw dataset
-  values: values sharing a name (e.g. visually identical hair styles) give the
-  same caption, so the prompt cannot distinguish them and neither does the metric.
-- Attributes absent from the caption are masked (target -1, see `captioned` in
-  utils/build_legend.py): glasses color when there are no glasses, hair color
-  for the plain bald head (hair == 0), eye color behind opaque sunglasses
-  (legend names ending in "sunglasses"; invisible in the image, measured ~20%
-  accuracy, i.e. chance, on real val/test images, so it is not captioned).
+Targets = the attributes visible in the caption.
+- Classes are the distinct LEGEND NAMES of each attribute.
+- Attributes absent from the caption are masked (target -1).
 
 Architecture: 4 stages of [conv3x3 - GroupNorm - SiLU] x 2 + max-pool
 (64 -> 32 -> 16 -> 8 -> 4 at 64px), adaptive pooling to a 4x4 map that is
@@ -68,7 +58,7 @@ def make_targets(rows, legend, names):
 
 
 def stage(c_in, c_out, groups=8):
-    """Singolo blocco: {[Conv 3x3 + GroupNorm + SiLU ] x2 + maxPool}"""
+    """Single block: {[Conv 3x3 + GroupNorm + SiLU ] x2 + maxPool}"""
     return nn.Sequential(
         nn.Conv2d(c_in, c_out, 3, padding=1), nn.GroupNorm(groups, c_out), nn.SiLU(),
         nn.Conv2d(c_out, c_out, 3, padding=1), nn.GroupNorm(groups, c_out), nn.SiLU(),
@@ -132,8 +122,8 @@ def accuracy_report(pred, targets, rows=None, heldout_pairs=()):
     on the images where both attributes are scored (e.g. no sunglasses over the eyes).
     """
     valid = targets >= 0 # it is the total to predict
-    correct = (pred == targets) & valid # predizioni corrette
-    # rapporto correct / valid
+    correct = (pred == targets) & valid # correct predictions
+    # ratio: correct / valid
     per_attr = {attr: (correct[:, a].sum() / valid[:, a].sum().clamp(min=1)).item()
                 for a, attr in enumerate(ATTRIBUTES)}
     report = {"n": len(targets), "per_attribute": per_attr, "mean": float(np.mean(list(per_attr.values()))),

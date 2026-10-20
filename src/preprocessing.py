@@ -3,20 +3,10 @@
 Steps (parameters in src/config.py, saved to cache/config.json):
 1. The 500x500 RGBA avatars are composited on a white background: the
    background is transparent and the drawing edges are semi-transparent.
-2. Resize to CFG.resolution with a box filter (area average, no aliasing
-   when downscaling ~8x).
+2. Resize to CFG.resolution with a box filter.
 3. The resized uint8 images are saved once in cache/images_<res>.npy, in the
-   same order as cache/captions.csv, so every run uses identical inputs.
-   Next to it, cache/images_<res>.json records the parameters that produced it
-   (resolution, background, resize filter, number and sha1 of the ordered image
-   names). The cache is reused only if they equal the current ones; otherwise
-   it is rebuilt (preprocess_images) or refused (load_preprocessed_images).
-   cache/config.json alone is not enough: it is rewritten on every run.
-4. Normalization to [-1, 1] (x / 127.5 - 1), the standard DDPM range. It is
-   fixed, so no statistics are computed on the data (nothing leaks from the
-   validation/test images).
-No data augmentation: a horizontal flip would change asymmetric attributes
-(e.g. hair tucked to one side) and make the caption wrong.
+   same order as cache/captions.csv.
+4. Normalization to [-1, 1] (x / 127.5 - 1), the standard DDPM range. 
 """
 
 import hashlib
@@ -80,7 +70,7 @@ def check_image_cache(rows, resolution=CFG.resolution):
 
 def preprocess_images(): 
     """Preprocess every image listed in captions.csv and save the cache.
-
+    
     Skipped if the cache already exists and was built with the current parameters.
     """
     rows = load_captions()

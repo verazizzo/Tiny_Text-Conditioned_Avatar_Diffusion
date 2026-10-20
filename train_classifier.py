@@ -1,16 +1,10 @@
 """Train the attribute classifier used by evaluation.py to measure conditioning.
  
 The classifier (src/attribute_classifier.py) is trained from scratch on the
-REAL images of the train split only, and the epoch with the best mean
-accuracy on the real val images is kept. Its accuracy on the real test and
-OOD images is the ceiling of the conditioning metric: a perfect generator
-would score that, not 100%. The real OOD accuracy also checks that the
-classifier, which never saw the held-out pairs either, still recognizes
-their attributes when they appear together.
+REAL images of the train split only. 
 
-Training: AdamW with a cosine learning-rate decay, fixed seed, light Gaussian pixel noise as augmentation so
-that small DDPM artifacts do not change the predictions (no flips: they
-would change asymmetric hair styles).
+Training: AdamW with a cosine learning-rate decay, fixed seed, light Gaussian pixel noise 
+as augmentation so that small DDPM artifacts do not change the predictions.
 
 Outputs: checkpoints/classifier/<dataset>/<res>px/best.pt and
 results/classifier_<dataset>_<res>px.json.

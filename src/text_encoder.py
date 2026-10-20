@@ -4,48 +4,20 @@ It turns the token ids of a caption (src/tokenizer.py) into one vector per
 token, which the U-Net reads through cross-attention (src/unet), plus a
 pooled vector summarizing the whole prompt.
 
-Structure with the default config (CFG.text_*):
-
-    ids (B, L) -> Embedding(vocab, 128) * sqrt(128) + sinusoidal positions
-               -> Dropout
-               -> 3 x EncoderBlock:  x = x + Dropout(SelfAttention(LayerNorm(x)))
-                                     x = x + Dropout(FeedForward(LayerNorm(x)))
-               -> LayerNorm
-               -> tokens (B, L, 128), pooled (B, 128) = mean over the real tokens
-
-Design choices (to be justified in the report):
+Design choices:
 - Encoder only, bidirectional (no causal mask): the whole caption is known
   before generation, so every token may look at every other token. This is
   what binds a color word to its noun ("red" + "hair" vs "red" + "glasses").
 - Padding tokens are excluded as keys (key_padding_mask), so the output of a
   caption does not depend on how much padding the batch needs.
-- Pre-norm residual blocks (LayerNorm before each sublayer), as in the
-  ResidualConnection of the course notebook: more stable than the post-norm
-  of the original paper when training from scratch with a constant learning
-  rate and no warmup [3].
+- Pre-norm residual blocks (LayerNorm before each sublayer).
 - Sinusoidal (fixed) positions instead of learned ones: no extra parameters,
   and the captions are short (max_len = 30).
 - The embeddings are scaled by sqrt(dim) so that they are not dwarfed by the
   positional encoding (values in [-1, 1]).
 
-Provenance: the blocks follow the Transformer encoder of [1] as written in the
-course notebook "1. Transformers from scratch" [2] (InputEmbeddings,
-PositionalEncoding, FeedForwardBlock, ResidualConnection, EncoderBlock,
-Encoder); the attention itself is PyTorch's standard nn.MultiheadAttention and
-the normalization nn.LayerNorm. Using a small Transformer trained jointly with
-the diffusion model, with its tokens used for attention and a pooled vector,
-is the text conditioning of GLIDE [4]. Nothing is pretrained.
-
 References:
-[1] Vaswani et al., "Attention Is All You Need", NeurIPS 2017 (sec. 3.1
-    encoder, 3.3 feed-forward, 3.4 embeddings * sqrt(d_model), 3.5
-    sinusoidal positional encoding).
-[2] Course notebook "1. Transformers from scratch" (V. W. Anelli), based on
-    the works of L. F. Torres and U. Jamil.
-[3] Xiong et al., "On Layer Normalization in the Transformer Architecture",
-    ICML 2020 (pre-LN Transformer).
-[4] Nichol et al., "GLIDE: Towards Photorealistic Image Generation and
-    Editing with Text-Guided Diffusion Models", ICML 2022 (sec. 2.3 and 4).
+[1] Vaswani et al., "Attention Is All You Need", NeurIPS 2017 
 """
 
 import math
@@ -59,9 +31,7 @@ from src.tokenizer import PAD
 
 def sinusoidal_positions(max_len, dim):
     """Fixed positional encoding (max_len, dim): sin on even channels, cos on
-    odd ones, with wavelengths from 2*pi to 10000*2*pi.
-
-    Source: sec. 3.5 of [1], same code as PositionalEncoding in [2].
+    odd ones, with wavelengths from 2*pi to 10000*2*pi [1].
     """
     position = torch.arange(max_len, dtype=torch.float).unsqueeze(1)
     div_term = torch.exp(torch.arange(0, dim, 2).float() * (-math.log(10000.0) / dim))
@@ -72,9 +42,8 @@ def sinusoidal_positions(max_len, dim):
 
 
 class FeedForward(nn.Module):
-    """Position-wise MLP: Linear(d -> d_ff) - ReLU - Dropout - Linear(d_ff -> d).
-
-    Source: sec. 3.3 of [1], FeedForwardBlock of [2].
+    """Position-wise MLP: 
+    Linear(d -> d_ff) - ReLU - Dropout - Linear(d_ff -> d). [1]
     """
 
     def __init__(self, dim, d_ff, dropout):
@@ -87,9 +56,6 @@ class FeedForward(nn.Module):
 
 class EncoderBlock(nn.Module):
     """Self-attention + feed-forward, each with a pre-norm residual connection.
-
-    Source: EncoderBlock + ResidualConnection of [2]
-    (x + dropout(sublayer(norm(x)))); pre-norm placement as in [3].
     """
 
     def __init__(self, dim, num_heads, d_ff, dropout):

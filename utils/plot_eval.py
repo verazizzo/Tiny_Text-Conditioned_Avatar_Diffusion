@@ -1,19 +1,12 @@
 """Figures for the report from the JSON files written by evaluation.py and tune_guidance.py.
 
-Reads (defaults for the current CFG dataset and resolution, + _<tag> with --tag):
-    results/eval_<dataset>_<res>px.json          (evaluation.py)
-    results/val_guidance_<dataset>_<res>px.json  (tune_guidance.py, optional)
-Writes PNG figures (300 dpi) to figures/report/ (name + _<tag> with --tag,
-so an ablation never overwrites the main run's figures):
-    eval_quality.png         FID and KID (+- std) of reference / cond / uncond on test and OOD
-    eval_diversity.png       LPIPS and pixel RMS across seeds, per prompt and mean, vs real reference
-    eval_attributes.png      per-attribute accuracy of real (ceiling) / cond / uncond (floor), test and OOD
-    eval_heldout_pairs.png   held-out pairs on OOD: both attributes right, first right, second right
-    val_guidance.png         KID and LPIPS as a function of the guidance scale w (val split)
-    val_curves.png           val loss of cond (text and null prompt) and uncond over training,
-                             and the relative gap null vs text (how much the text helps)
-Also reads checkpoints/<run>/<dataset>/<res>px/val_history.csv (src/validation.py) for val_curves.
-No model is loaded and nothing is sampled: the figures only re-plot saved numbers.
+Writes PNG figures to figures/report/ :
+    eval_quality.png         
+    eval_diversity.png       
+    eval_attributes.png      
+    eval_heldout_pairs.png   
+    val_guidance.png         
+    val_curves.png           
 
 Run from the project root:
     py utils/plot_eval.py
